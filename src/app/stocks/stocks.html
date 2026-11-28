@@ -1,0 +1,131 @@
+<div class="header">
+  <h2>Stocks</h2>
+  @if (!view().loading && !view().error) {
+    <span class="count">
+      {{ sortedRows().length | number: '1.0-0' }} results
+      <button
+        type="button"
+        class="filter-toggle"
+        aria-controls="stock-filters"
+        aria-label="Toggle filters"
+        [attr.aria-expanded]="filtersOpen()"
+        (click)="toggleFilters()"
+      >
+      <svg class="filter-icon" viewBox="0 0 16 16" aria-hidden="true">
+        <g stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+          <line x1="2" y1="4" x2="14" y2="4" />
+          <line x1="2" y1="8" x2="14" y2="8" />
+          <line x1="2" y1="12" x2="14" y2="12" />
+        </g>
+        <g fill="currentColor">
+          <circle cx="5" cy="4" r="2" />
+          <circle cx="11" cy="8" r="2" />
+          <circle cx="6" cy="12" r="2" />
+        </g>
+      </svg>
+      </button>
+    </span>
+  }
+</div>
+<div
+  id="stock-filters"
+  class="filters"
+  [class.open]="filtersOpen()"
+  [class.settled]="filtersSettled()"
+  [attr.inert]="filtersOpen() ? null : ''"
+  (transitionend)="onFiltersTransitionEnd()"
+>
+  <div class="filters-inner">
+    <div class="filters-row">
+      <input
+        type="text"
+        class="filter-text"
+        placeholder="Symbol or description"
+        aria-label="Filter by symbol or description"
+        [value]="text()"
+        (input)="onText($event)"
+      />
+      <select class="filter-min-volume" aria-label="Minimum volume" (change)="onMinVolume($event)">
+        <option value="" [selected]="minVol() === null">Lower Vol.</option>
+        @for (v of minOptions; track v) {
+          <option [value]="v" [selected]="v === minVol()" [disabled]="minDisabled(v)">
+            {{ v | number: '1.0-0' }}
+          </option>
+        }
+      </select>
+      <select class="filter-max-volume" aria-label="Maximum volume" (change)="onMaxVolume($event)">
+        <option value="" [selected]="maxVol() === null">Upper Vol.</option>
+        @for (v of maxOptions; track v) {
+          <option [value]="v" [selected]="v === maxVol()" [disabled]="maxDisabled(v)">
+            {{ v | number: '1.0-0' }}
+          </option>
+        }
+      </select>
+      <div class="iv" role="group" tabindex="0" aria-label="Minimum IV rank">
+        IV rank &ge; {{ minIv() }}%
+        <div class="iv-popover">
+          <input
+            type="range"
+            class="filter-iv-range"
+            min="0"
+            max="100"
+            step="1"
+            aria-label="Minimum IV rank value"
+            [value]="minIv()"
+            (input)="onMinIv($event)"
+          />
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+<table>
+  <thead>
+    <tr>
+      <th class="description" [attr.aria-sort]="ariaSort('description')">
+        <button type="button" class="sort" (click)="sortBy('description')">
+          Description<span class="arrow" aria-hidden="true">{{ arrow('description') }}</span>
+        </button>
+      </th>
+      <th class="center fit" [attr.aria-sort]="ariaSort('symbol')">
+        <button type="button" class="sort" (click)="sortBy('symbol')">
+          Symbol<span class="arrow" aria-hidden="true">{{ arrow('symbol') }}</span>
+        </button>
+      </th>
+      <th class="center fit" [attr.aria-sort]="ariaSort('volume')">
+        <button type="button" class="sort" (click)="sortBy('volume')">
+          Volume<span class="arrow" aria-hidden="true">{{ arrow('volume') }}</span>
+        </button>
+      </th>
+      <th class="center fit" [attr.aria-sort]="ariaSort('iv_rank')">
+        <button type="button" class="sort" (click)="sortBy('iv_rank')">
+          IV Rank<span class="arrow" aria-hidden="true">{{ arrow('iv_rank') }}</span>
+        </button>
+      </th>
+    </tr>
+  </thead>
+  <tbody>
+    @if (view().loading) {
+      <tr>
+        <td class="empty" colspan="4">Loading...</td>
+      </tr>
+    } @else if (view().error) {
+      <tr>
+        <td class="empty" colspan="4">Could not load stocks.</td>
+      </tr>
+    } @else {
+      @for (row of sortedRows(); track row.symbol) {
+        <tr>
+          <td class="description" [title]="row.description ?? ''">{{ row.description ?? '-' }}</td>
+          <td class="center fit">{{ row.symbol }}</td>
+          <td class="fit" [class.num]="row.volume !== null" [class.center]="row.volume === null">{{ row.volume === null ? '-' : (row.volume | number: '1.0-0') }}</td>
+          <td class="fit" [class.num]="row.iv_rank !== null" [class.center]="row.iv_rank === null">{{ row.iv_rank === null ? '-' : ((row.iv_rank * 100 | number: '1.1-1') + '%') }}</td>
+        </tr>
+      } @empty {
+        <tr>
+          <td class="empty" colspan="4">No matching stocks.</td>
+        </tr>
+      }
+    }
+  </tbody>
+</table>

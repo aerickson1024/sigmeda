@@ -1,0 +1,86 @@
+# tasty-lite
+
+Angular front end for [tasty-lite-api](../tasty-lite-api), a FastAPI service that runs a Monte Carlo simulation of managed put credit spreads. The `/stocks` endpoint returns live Tastytrade data, while the Monte Carlo market data is simulated, so nothing here is a market prediction.
+
+Keep this file current with every change to the site.
+
+## Capabilities
+
+- Homepage with the app title and a live API health indicator.
+- Header, visually separated from the page, with the "Tasty-lite" title at the left and a nav bar at the right. The only link is Stocks, the homepage (`/`).
+- Stocks page: a table loaded from the API's `/stocks` endpoint with Description, Symbol, Volume, IV Rank (percent) and Last columns. It shows a loading state and an error message if the API cannot return data. Clicking a column header sorts by that column: first descending, then ascending, then back to the API order. Rows with missing values always sort last. A filter icon next to the result count opens a filter window (text, volume range and minimum IV rank); closing it clears the filters.
+- A large checkmark to the right of the header title opens a WebSocket to `/api/ws/health` on the API. It is green when the server reports `ok`, yellow when it reports anything else, red when the socket is down (retrying every 3 seconds), and grey while first connecting.
+- Dark theme in shades of grey, defined as CSS variables in [src/styles.css](src/styles.css).
+
+Not built yet: pages or UI for the API's `/compute`, `/evaluate` and `/analyze` endpoints, and routing.
+
+## Prerequisites
+
+- Node.js and npm. Developed with Node 26 and npm 11.20 (see `packageManager` in [package.json](package.json)).
+- The sibling API repo, `tasty-lite-api`, set up per its own README.
+
+## Run locally
+
+1. Start the API (it must listen on `http://localhost:8000`, the uvicorn default):
+
+   ```bash
+   cd ../tasty-lite-api
+   ./run.sh
+   ```
+
+2. In this repo, install dependencies once and start the dev server:
+
+   ```bash
+   npm install
+   npm start
+   ```
+
+3. Open `http://localhost:4200`. The header checkmark should be green.
+
+The dev server proxies `/api/*` to `http://localhost:8000/*` and strips the `/api` prefix, as configured in [proxy.conf.json](proxy.conf.json). The API has no CORS configuration, so the browser must always reach it through this proxy. If the API is down, the page still loads and the header checkmark turns red.
+
+## Debugging
+
+- Browser dev tools: the Network tab's WS filter shows the `/api/ws/health` socket, which sends a frame about every 5 seconds. A failed handshake or a closed socket means the proxy cannot reach the API.
+- Proxy changes in `proxy.conf.json` need a dev server restart.
+- The API's interactive docs are at `http://localhost:8000/docs`.
+- `npm run watch` rebuilds in development mode (source maps, no optimization).
+
+## Test
+
+```bash
+npm test
+```
+
+Runs the unit tests with Vitest through the Angular CLI.
+
+## Build and deploy
+
+```bash
+npm run build
+```
+
+Output goes to `dist/tasty-lite/browser`, a set of static files.
+
+Both the front end and the API run locally during development. External hosting is TBD. Any host will have to serve the static files and route `/api/*` to the API, because the front end calls the API with relative `/api` URLs.
+
+## Environment variables
+
+The front end needs no environment variables. Tastytrade credentials are read by the API from `tasty-lite-api/.env`; see its README.
+
+Configuration lives in files:
+
+| Setting | Where | Value |
+|---|---|---|
+| API address for local dev | [proxy.conf.json](proxy.conf.json) | `http://localhost:8000` |
+| API path prefix used by the app | [src/app/api.service.ts](src/app/api.service.ts) | `/api` |
+
+## Project layout
+
+- [src/app/app.ts](src/app/app.ts), [src/app/app.html](src/app/app.html), [src/app/app.css](src/app/app.css): root component and homepage.
+- [src/app/api.service.ts](src/app/api.service.ts): HTTP client wrapper for the API (health WebSocket and `getStocks()`).
+- [src/app/stocks/](src/app/stocks/): Stocks page and its tests.
+- [src/app/app.config.ts](src/app/app.config.ts): application providers (`HttpClient`).
+- [proxy.conf.json](proxy.conf.json): dev server proxy, referenced from [angular.json](angular.json).
+
+Stack: Angular 22 with standalone components and signals, plain CSS, Vitest for tests.

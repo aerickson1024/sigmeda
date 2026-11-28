@@ -1,0 +1,195 @@
+import { DecimalPipe } from '@angular/common';
+import { Component, DestroyRef, computed, inject, signal } from '@angular/core';
+import { toSignal } from '@angular/core/rxjs-interop';
+import { catchError, map, of } from 'rxjs';
+import { ApiService, Stock } from '../api.service';
+
+interface StocksView {
+  loading: boolean;
+  error: boolean;
+  rows: Stock[];
+}
+
+export type SortKey = 'description' | 'symbol' | 'volume' | 'iv_rank';
+
+interface SortState {
+  key: SortKey;
+  dir: 'desc' | 'asc';
+}
+
+function compareRows(a: Stock, b: Stock, key: SortKey, sign: number): number {
+  const av = a[key];
+  const bv = b[key];
+  if (av == null || bv == null) return (av == null ? 1 : 0) - (bv == null ? 1 : 0);
+  if (typeof av === 'string' && typeof bv === 'string') return sign * av.localeCompare(bv);
+  return sign * ((av as number) - (bv as number));
+}
+
+const VOLUME_MIN_OPTIONS = [100_000, 500_000, 1_000_000, 2_500_000, 5_000_000, 10_000_000];
+const VOLUME_MAX_OPTIONS = [500_000, 1_000_000, 2_500_000, 5_000_000, 10_000_000, 25_000_000];
+const FILTER_DEBOUNCE_MS = 500;
+
+interface FilterCriteria {
+  text: string;
+  minVol: number | null;
+  maxVol: number | null;
+  minIv: number;
+}
+
+function matchesFilters(
+  row: Stock,
+  text: string,
+  minVol: number | null,
+  maxVol: number | null,
+  minIv: number,
+): boolean {
+  if (text && !(row.description?.toLowerCase().includes(text) || row.symbol.toLowerCase().includes(text))) {
+    return false;
+  }
+  if (minVol !== null || maxVol !== null) {
+    if (row.volume === null) return false;
+    if (minVol !== null && row.volume < minVol) return false;
+    if (maxVol !== null && row.volume > maxVol) return false;
+  }
+  if (minIv > 0 && (row.iv_rank === null || Math.round(row.iv_rank * 1000) / 10 < minIv)) return false;
+  return true;
+}
+
+function optionValue(event: Event): number | null {
+  const raw = (event.target as HTMLSelectElement).value;
+  return raw === '' ? null : Number(raw);
+}
+
+@Component({
+  selector: 'app-stocks',
+  imports: [DecimalPipe],
+  styleUrl: './stocks.css',
+  templateUrl: './stocks.html',
+})
+export class Stocks {
+  private readonly api = inject(ApiService);
+
+  constructor() {
+    inject(DestroyRef).onDestroy(() => this.cancelPending());
+  }
+
+  protected readonly view = toSignal(
+    this.api.getStocks().pipe(
+      map((rows): StocksView => ({ loading: false, error: false, rows })),
+      catchError(() => of<StocksView>({ loading: false, error: true, rows: [] })),
+    ),
+    { initialValue: { loading: true, error: false, rows: [] } as StocksView },
+  );
+
+  protected readonly sortState = signal<SortState | null>(null);
+
+  protected readonly filtersOpen = signal(false);
+  protected readonly filtersSettled = signal(false);
+  protected readonly text = signal('');
+  protected readonly minVol = signal<number | null>(null);
+  protected readonly maxVol = signal<number | null>(null);
+  protected readonly minIv = signal(0);
+  protected readonly minOptions = VOLUME_MIN_OPTIONS;
+  protected readonly maxOptions = VOLUME_MAX_OPTIONS;
+
+  private readonly applied = signal<FilterCriteria>({ text: '', minVol: null, maxVol: null, minIv: 0 });
+  private applyTimer: ReturnType<typeof setTimeout> | undefined;
+
+  protected readonly filteredRows = computed(() => {
+    const { text, minVol, maxVol, minIv } = this.applied();
+    const query = text.trim().toLowerCase();
+    return this.view().rows.filter((row) => matchesFilters(row, query, minVol, maxVol, minIv));
+  });
+
+  protected readonly sortedRows = computed(() => {
+    const rows = this.filteredRows();
+    const state = this.sortState();
+    if (!state) return rows;
+    const sign = state.dir === 'asc' ? 1 : -1;
+    return [...rows].sort((a, b) => compareRows(a, b, state.key, sign));
+  });
+
+  protected sortBy(key: SortKey): void {
+    this.sortState.update((current) => {
+      if (current?.key !== key) return { key, dir: 'desc' };
+      return current.dir === 'desc' ? { key, dir: 'asc' } : null;
+    });
+  }
+
+  protected ariaSort(key: SortKey): 'ascending' | 'descending' | 'none' {
+    const state = this.sortState();
+    if (state?.key !== key) return 'none';
+    return state.dir === 'asc' ? 'ascending' : 'descending';
+  }
+
+  protected arrow(key: SortKey): string {
+    const sort = this.ariaSort(key);
+    if (sort === 'descending') return '\u25BC';
+    if (sort === 'ascending') return '\u25B2';
+    return '';
+  }
+
+  protected toggleFilters(): void {
+    if (this.filtersOpen()) this.clearFilters();
+    this.filtersOpen.update((open) => !open);
+    this.filtersSettled.set(false);
+  }
+
+  protected onFiltersTransitionEnd(): void {
+    this.filtersSettled.set(this.filtersOpen());
+  }
+
+  protected onText(event: Event): void {
+    this.text.set((event.target as HTMLInputElement).value);
+    this.scheduleApply();
+  }
+
+  protected onMinVolume(event: Event): void {
+    this.minVol.set(optionValue(event));
+    this.scheduleApply();
+  }
+
+  protected onMaxVolume(event: Event): void {
+    this.maxVol.set(optionValue(event));
+    this.scheduleApply();
+  }
+
+  protected onMinIv(event: Event): void {
+    this.minIv.set(Number((event.target as HTMLInputElement).value));
+    this.scheduleApply();
+  }
+
+  protected minDisabled(value: number): boolean {
+    const max = this.maxVol();
+    return max !== null && value >= max;
+  }
+
+  protected maxDisabled(value: number): boolean {
+    const min = this.minVol();
+    return min !== null && value <= min;
+  }
+
+  private clearFilters(): void {
+    this.cancelPending();
+    this.text.set('');
+    this.minVol.set(null);
+    this.maxVol.set(null);
+    this.minIv.set(0);
+    this.applyNow();
+  }
+
+  private scheduleApply(): void {
+    this.cancelPending();
+    this.applyTimer = setTimeout(() => this.applyNow(), FILTER_DEBOUNCE_MS);
+  }
+
+  private applyNow(): void {
+    this.applyTimer = undefined;
+    this.applied.set({ text: this.text(), minVol: this.minVol(), maxVol: this.maxVol(), minIv: this.minIv() });
+  }
+
+  private cancelPending(): void {
+    clearTimeout(this.applyTimer);
+    this.applyTimer = undefined;
+  }
+}
