@@ -4,9 +4,9 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { Stocks } from './stocks';
 
 const items = [
-  { description: 'Beta Corp', symbol: 'BBB', last: 20, volume: 200, iv_rank: 0.2 },
-  { description: null, symbol: 'AAA', last: null, volume: 100, iv_rank: 0.5 },
-  { description: 'Alpha Inc', symbol: 'CCC', last: 10, volume: 300, iv_rank: 0.1 },
+  { description: 'Beta Corp', symbol: 'BBB', price: 20, open: 25, volume: 200, iv_rank: 0.2, liquidity_rank: 2 },
+  { description: null, symbol: 'AAA', price: null, open: 5, volume: 100, iv_rank: 0.5, liquidity_rank: null },
+  { description: 'Alpha Inc', symbol: 'CCC', price: 10, open: 10, volume: 300, iv_rank: 0.1, liquidity_rank: 10 },
 ];
 
 function clickHeader(fixture: ComponentFixture<Stocks>, index: number): void {
@@ -20,9 +20,46 @@ function symbolOrder(fixture: ComponentFixture<Stocks>): string[] {
   );
 }
 
-async function loadStocks(payload: { items: unknown[] }): Promise<ComponentFixture<Stocks>> {
+interface StockPayload {
+  items: {
+    symbol: string;
+    description?: string | null;
+    price?: number | null;
+    open?: number | null;
+    volume?: number | null;
+    iv_rank?: number | null;
+    implied_volatility_index?: number | null;
+    liquidity_rank?: number | null;
+    streamer_symbol?: string | null;
+  }[];
+}
+
+function flushStocks(payload: StockPayload): void {
+  const ctrl = TestBed.inject(HttpTestingController);
+  ctrl.expectOne('/api/symbols').flush({
+    items: payload.items.map(({ symbol, description, streamer_symbol }) => ({
+      symbol,
+      short_description: description ?? null,
+      streamer_symbol: streamer_symbol ?? null,
+    })),
+  });
+  if (payload.items.length === 0) return;
+  ctrl.expectOne('/api/market-data').flush({
+    items: payload.items.map(({ symbol, volume, iv_rank, implied_volatility_index, liquidity_rank, price, open }) => ({
+      symbol,
+      price: price ?? null,
+      open: open ?? null,
+      volume: volume ?? null,
+      iv_rank: iv_rank ?? null,
+      implied_volatility_index: implied_volatility_index ?? null,
+      liquidity_rank: liquidity_rank ?? null,
+    })),
+  });
+}
+
+async function loadStocks(payload: StockPayload): Promise<ComponentFixture<Stocks>> {
   const fixture = TestBed.createComponent(Stocks);
-  TestBed.inject(HttpTestingController).expectOne('/api/stocks').flush(payload);
+  flushStocks(payload);
   fixture.detectChanges();
   await fixture.whenStable();
   return fixture;
@@ -42,19 +79,49 @@ describe('Stocks', () => {
 
   it('should render a formatted row per stock', async () => {
     const fixture = TestBed.createComponent(Stocks);
-    TestBed.inject(HttpTestingController)
-      .expectOne('/api/stocks')
-      .flush({
-        items: [
-          { description: 'Test Co', symbol: 'SPY', last: 512.345, volume: 1234567, iv_rank: 0.4567 },
-        ],
-      });
+    flushStocks({
+      items: [
+        {
+          description: 'Test Co',
+          symbol: 'SPY',
+          price: 512.5,
+          open: 500,
+          volume: 1234567,
+          iv_rank: 0.4567,
+          implied_volatility_index: 0.3333,
+          liquidity_rank: 12.3456,
+          streamer_symbol: '$SPY',
+        },
+      ],
+    });
     fixture.detectChanges();
     await fixture.whenStable();
     const cells = Array.from(
       (fixture.nativeElement as HTMLElement).querySelectorAll('tbody tr:first-child td'),
     ).map((td) => td.textContent?.trim());
-    expect(cells).toEqual(['Test Co', 'SPY', '1,234,567', '45.7%']);
+    expect(cells).toEqual(['Test Co', 'SPY', '$512.50', '1,234,567', '45.7%', '33.3%', '12.346', '$SPY']);
+  });
+
+  it('should sort by streamer symbol with missing values last', async () => {
+    const fixture = await loadStocks({
+      items: [
+        { symbol: 'AAA', streamer_symbol: null },
+        { symbol: 'BBB', streamer_symbol: 'ZZZ' },
+        { symbol: 'CCC', streamer_symbol: 'MMM' },
+      ],
+    });
+    clickHeader(fixture, 7);
+    expect(symbolOrder(fixture)).toEqual(['BBB', 'CCC', 'AAA']);
+    clickHeader(fixture, 7);
+    expect(symbolOrder(fixture)).toEqual(['CCC', 'BBB', 'AAA']);
+  });
+
+  it('should left align streamer cells', async () => {
+    const fixture = await loadStocks({ items: [{ symbol: 'AAA', streamer_symbol: 'AAA.X' }] });
+    const cell = (fixture.nativeElement as HTMLElement).querySelector('tbody tr td:last-child') as HTMLElement;
+    expect(cell.textContent?.trim()).toBe('AAA.X');
+    expect(cell.classList).not.toContain('num');
+    expect(cell.classList).not.toContain('center');
   });
 
   it('should show a dash for missing values', async () => {
@@ -62,26 +129,83 @@ describe('Stocks', () => {
     const cells = Array.from(
       (fixture.nativeElement as HTMLElement).querySelectorAll('tbody tr:first-child td'),
     ).map((td) => td.textContent?.trim());
-    expect(cells).toEqual(['-', 'XYZ', '-', '-']);
+    expect(cells).toEqual(['-', 'XYZ', '-', '-', '-', '-', '-', '-']);
+    const streamerCell = (fixture.nativeElement as HTMLElement).querySelector('tbody tr td:last-child');
+    expect(streamerCell?.classList).toContain('center');
   });
 
   it('should show an error message when the request fails', async () => {
     const fixture = TestBed.createComponent(Stocks);
     TestBed.inject(HttpTestingController)
-      .expectOne('/api/stocks')
+      .expectOne('/api/symbols')
       .flush(null, { status: 502, statusText: 'Bad Gateway' });
     fixture.detectChanges();
     await fixture.whenStable();
     expect((fixture.nativeElement as HTMLElement).textContent).toContain('Could not load stocks.');
   });
 
+  it('should request market data for the loaded symbols', () => {
+    TestBed.createComponent(Stocks);
+    const ctrl = TestBed.inject(HttpTestingController);
+    ctrl.expectOne('/api/symbols').flush({
+      items: [
+        { symbol: 'SPY', short_description: null },
+        { symbol: 'QQQ', short_description: null },
+      ],
+    });
+    const req = ctrl.expectOne('/api/market-data');
+    expect(req.request.method).toBe('POST');
+    expect(req.request.body).toEqual({ symbols: ['SPY', 'QQQ'] });
+    req.flush({ items: [] });
+  });
+
+  it('should keep the table loading until market data returns', async () => {
+    const fixture = TestBed.createComponent(Stocks);
+    const ctrl = TestBed.inject(HttpTestingController);
+    ctrl.expectOne('/api/symbols').flush({ items: [{ symbol: 'SPY', short_description: 'Test Co' }] });
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const text = (fixture.nativeElement as HTMLElement).textContent ?? '';
+    expect(text).toContain('Loading...');
+    expect(text).not.toContain('SPY');
+    ctrl
+      .expectOne('/api/market-data')
+      .flush({ items: [{ symbol: 'SPY', price: 10, open: 9, volume: 100, iv_rank: 0.5, implied_volatility_index: 0.25, liquidity_rank: 4 }] });
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const cells = Array.from(
+      (fixture.nativeElement as HTMLElement).querySelectorAll('tbody tr:first-child td'),
+    ).map((td) => td.textContent?.trim());
+    expect(cells).toEqual(['Test Co', 'SPY', '$10.00', '100', '50.0%', '25.0%', '4.000', '-']);
+  });
+
+  it('should show an error message when market data fails', async () => {
+    const fixture = TestBed.createComponent(Stocks);
+    const ctrl = TestBed.inject(HttpTestingController);
+    ctrl.expectOne('/api/symbols').flush({ items: [{ symbol: 'SPY', short_description: null }] });
+    ctrl.expectOne('/api/market-data').flush(null, { status: 502, statusText: 'Bad Gateway' });
+    fixture.detectChanges();
+    await fixture.whenStable();
+    expect((fixture.nativeElement as HTMLElement).textContent).toContain('Could not load stocks.');
+  });
+
+  it('should skip market data when there are no symbols', async () => {
+    const fixture = TestBed.createComponent(Stocks);
+    const ctrl = TestBed.inject(HttpTestingController);
+    ctrl.expectOne('/api/symbols').flush({ items: [] });
+    ctrl.expectNone('/api/market-data');
+    fixture.detectChanges();
+    await fixture.whenStable();
+    expect((fixture.nativeElement as HTMLElement).textContent).toContain('No matching stocks.');
+  });
+
   it('should sort descending, then ascending, then restore API order', async () => {
     const fixture = await loadStocks({ items });
-    clickHeader(fixture, 2);
+    clickHeader(fixture, 3);
     expect(symbolOrder(fixture)).toEqual(['CCC', 'BBB', 'AAA']);
-    clickHeader(fixture, 2);
+    clickHeader(fixture, 3);
     expect(symbolOrder(fixture)).toEqual(['AAA', 'BBB', 'CCC']);
-    clickHeader(fixture, 2);
+    clickHeader(fixture, 3);
     expect(symbolOrder(fixture)).toEqual(['BBB', 'AAA', 'CCC']);
   });
 
@@ -105,23 +229,155 @@ describe('Stocks', () => {
     const fixture = await loadStocks({ items });
     clickHeader(fixture, 0);
     clickHeader(fixture, 0);
-    clickHeader(fixture, 2);
+    clickHeader(fixture, 3);
     expect(symbolOrder(fixture)).toEqual(['CCC', 'BBB', 'AAA']);
   });
 
   it('should set aria-sort on the active column', async () => {
     const fixture = await loadStocks({ items });
-    const volumeHeader = (fixture.nativeElement as HTMLElement).querySelectorAll('thead th')[2];
+    const volumeHeader = (fixture.nativeElement as HTMLElement).querySelectorAll('thead th')[3];
     expect(volumeHeader.getAttribute('aria-sort')).toBe('none');
-    clickHeader(fixture, 2);
+    clickHeader(fixture, 3);
     expect(volumeHeader.getAttribute('aria-sort')).toBe('descending');
-    clickHeader(fixture, 2);
+    clickHeader(fixture, 3);
     expect(volumeHeader.getAttribute('aria-sort')).toBe('ascending');
   });
 
+  it('should sort by liquidity rank with missing values last', async () => {
+    const fixture = await loadStocks({ items });
+    clickHeader(fixture, 6);
+    expect(symbolOrder(fixture)).toEqual(['CCC', 'BBB', 'AAA']);
+    clickHeader(fixture, 6);
+    expect(symbolOrder(fixture)).toEqual(['BBB', 'CCC', 'AAA']);
+  });
+
+  it('should sort by IV index with missing values last', async () => {
+    const fixture = await loadStocks({
+      items: [
+        { symbol: 'LOW', implied_volatility_index: 0.1 },
+        { symbol: 'NONE', implied_volatility_index: null },
+        { symbol: 'HIGH', implied_volatility_index: 0.4 },
+      ],
+    });
+    clickHeader(fixture, 5);
+    expect(symbolOrder(fixture)).toEqual(['HIGH', 'LOW', 'NONE']);
+    clickHeader(fixture, 5);
+    expect(symbolOrder(fixture)).toEqual(['LOW', 'HIGH', 'NONE']);
+  });
+
+  it('should sort by price with missing values last', async () => {
+    const fixture = await loadStocks({ items });
+    clickHeader(fixture, 2);
+    expect(symbolOrder(fixture)).toEqual(['BBB', 'CCC', 'AAA']);
+    clickHeader(fixture, 2);
+    expect(symbolOrder(fixture)).toEqual(['CCC', 'BBB', 'AAA']);
+  });
+
+  it('should color only the price number by its move from open', async () => {
+    const fixture = await loadStocks({
+      items: [
+        { symbol: 'UP', price: 11, open: 10 },
+        { symbol: 'DOWN', price: 9, open: 10 },
+        { symbol: 'FLAT', price: 10, open: 10 },
+        { symbol: 'NONE', price: 10, open: null },
+      ],
+    });
+    const cells = Array.from(
+      (fixture.nativeElement as HTMLElement).querySelectorAll<HTMLElement>('tbody tr td:nth-child(3)'),
+    );
+    expect(cells.map((td) => td.querySelector('span:last-child')?.className)).toEqual(['up', 'down', '', '']);
+    expect(cells[0].querySelector('span')?.className).toBe('');
+    expect(cells[0].textContent).toBe('$11.00');
+  });
+
+  it('should hide rows priced below the minimum and rows without a price', async () => {
+    const fixture = await loadStocks({ items });
+    openFilters(fixture);
+    setField(fixture, '.filter-min-price', '15', 'input');
+    expect(symbolOrder(fixture)).toEqual(['BBB']);
+  });
+
+  it('should keep rows priced exactly at the minimum', async () => {
+    const fixture = await loadStocks({ items });
+    openFilters(fixture);
+    setField(fixture, '.filter-min-price', '10', 'input');
+    expect(symbolOrder(fixture)).toEqual(['BBB', 'CCC']);
+  });
+
+  it('should apply the minimum price after the debounce', async () => {
+    const fixture = await loadStocks({ items });
+    openFilters(fixture);
+    typeField(fixture, '.filter-min-price', '15', 'input');
+    expect(symbolOrder(fixture)).toEqual(['BBB', 'AAA', 'CCC']);
+    vi.advanceTimersByTime(500);
+    fixture.detectChanges();
+    expect(symbolOrder(fixture)).toEqual(['BBB']);
+  });
+
+  it('should show all rows again when the minimum price is cleared', async () => {
+    const fixture = await loadStocks({ items });
+    openFilters(fixture);
+    setField(fixture, '.filter-min-price', '15', 'input');
+    setField(fixture, '.filter-min-price', '', 'input');
+    expect(symbolOrder(fixture)).toEqual(['BBB', 'AAA', 'CCC']);
+  });
+
+  it('should step the minimum price with the arrow buttons and not go below zero', async () => {
+    const fixture = await loadStocks({ items });
+    openFilters(fixture);
+    const root = fixture.nativeElement as HTMLElement;
+    const input = root.querySelector<HTMLInputElement>('.filter-min-price')!;
+    root.querySelector<HTMLButtonElement>('.min-price-up')?.click();
+    root.querySelector<HTMLButtonElement>('.min-price-up')?.click();
+    fixture.detectChanges();
+    expect(input.value).toBe('2.00');
+    for (let i = 0; i < 3; i++) root.querySelector<HTMLButtonElement>('.min-price-down')?.click();
+    fixture.detectChanges();
+    expect(input.value).toBe('0.00');
+  });
+
+  it('should display the minimum price with two decimals once the input loses focus', async () => {
+    const fixture = await loadStocks({ items });
+    openFilters(fixture);
+    const input = (fixture.nativeElement as HTMLElement).querySelector<HTMLInputElement>('.filter-min-price')!;
+    const shown: string[] = [];
+    for (const typed of ['1.12', '21.1', '32']) {
+      setField(fixture, '.filter-min-price', typed, 'input');
+      input.dispatchEvent(new Event('blur'));
+      fixture.detectChanges();
+      shown.push(input.value);
+    }
+    expect(shown).toEqual(['1.12', '21.10', '32.00']);
+  });
+
+  it('should reset the minimum price when the filter window closes', async () => {
+    const fixture = await loadStocks({ items });
+    openFilters(fixture);
+    setField(fixture, '.filter-min-price', '15', 'input');
+    toggleFilters(fixture);
+    expect(symbolOrder(fixture)).toEqual(['BBB', 'AAA', 'CCC']);
+  });
+
+  it('should show the filters by default and toggle them with the icon', async () => {
+    const fixture = await loadStocks({ items });
+    expect(filtersPanel(fixture).classList.contains('closed')).toBe(false);
+    toggleFilters(fixture);
+    expect(filtersPanel(fixture).classList.contains('closed')).toBe(true);
+    toggleFilters(fixture);
+    expect(filtersPanel(fixture).classList.contains('closed')).toBe(false);
+  });
+
   function openFilters(fixture: ComponentFixture<Stocks>): void {
+    if (filtersPanel(fixture).classList.contains('closed')) toggleFilters(fixture);
+  }
+
+  function toggleFilters(fixture: ComponentFixture<Stocks>): void {
     (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('.filter-toggle')?.click();
     fixture.detectChanges();
+  }
+
+  function filtersPanel(fixture: ComponentFixture<Stocks>): HTMLElement {
+    return (fixture.nativeElement as HTMLElement).querySelector<HTMLElement>('#stock-filters')!;
   }
 
   function typeField(fixture: ComponentFixture<Stocks>, selector: string, value: string, eventName: string): void {
@@ -153,11 +409,11 @@ describe('Stocks', () => {
   it('should apply inclusive volume bounds and hide missing volume', async () => {
     const fixture = await loadStocks({
       items: [
-        { description: 'Low', symbol: 'LOW', last: 1, volume: 100000, iv_rank: 0.1 },
-        { description: 'Mid A', symbol: 'MIDA', last: 1, volume: 500000, iv_rank: 0.1 },
-        { description: 'Mid B', symbol: 'MIDB', last: 1, volume: 1000000, iv_rank: 0.1 },
-        { description: 'High', symbol: 'HIGH', last: 1, volume: 2500000, iv_rank: 0.1 },
-        { description: 'Missing', symbol: 'NONE', last: 1, volume: null, iv_rank: 0.1 },
+        { description: 'Low', symbol: 'LOW', volume: 100000, iv_rank: 0.1 },
+        { description: 'Mid A', symbol: 'MIDA', volume: 500000, iv_rank: 0.1 },
+        { description: 'Mid B', symbol: 'MIDB', volume: 1000000, iv_rank: 0.1 },
+        { description: 'High', symbol: 'HIGH', volume: 2500000, iv_rank: 0.1 },
+        { description: 'Missing', symbol: 'NONE', volume: null, iv_rank: 0.1 },
       ],
     });
     openFilters(fixture);
@@ -188,13 +444,26 @@ describe('Stocks', () => {
     expect(symbolOrder(fixture)).toEqual(['BBB', 'AAA']);
   });
 
+  it('should show only IV index at or above the filter', async () => {
+    const fixture = await loadStocks({
+      items: [
+        { symbol: 'LOW', implied_volatility_index: 0.1 },
+        { symbol: 'NONE', implied_volatility_index: null },
+        { symbol: 'HIGH', implied_volatility_index: 0.4 },
+      ],
+    });
+    openFilters(fixture);
+    setField(fixture, '.filter-iv-index-range', '20', 'input');
+    expect(symbolOrder(fixture)).toEqual(['HIGH']);
+  });
+
   it('should count visible rows and clear filters when the panel closes', async () => {
     const fixture = await loadStocks({ items });
     expect(filterCount(fixture)).toContain('3 results');
     openFilters(fixture);
     setField(fixture, '.filter-text', 'alpha', 'input');
     expect(filterCount(fixture)).toContain('1 results');
-    openFilters(fixture);
+    toggleFilters(fixture);
     expect(filterCount(fixture)).toContain('3 results');
     expect((fixture.nativeElement as HTMLElement).querySelector<HTMLInputElement>('.filter-text')?.value).toBe('');
   });
@@ -229,7 +498,7 @@ describe('Stocks', () => {
     const fixture = await loadStocks({ items });
     openFilters(fixture);
     typeField(fixture, '.filter-text', 'corp', 'input');
-    openFilters(fixture);
+    toggleFilters(fixture);
     expect(filterCount(fixture)).toContain('3 results');
     vi.advanceTimersByTime(500);
     fixture.detectChanges();

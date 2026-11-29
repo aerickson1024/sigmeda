@@ -6,7 +6,7 @@
   },
   "newProjectRoot": "projects",
   "projects": {
-    "tasty-lite": {
+    "sigmeda": {
       "projectType": "application",
       "schematics": {},
       "root": "",
@@ -57,10 +57,10 @@
           },
           "configurations": {
             "production": {
-              "buildTarget": "tasty-lite:build:production"
+              "buildTarget": "sigmeda:build:production"
             },
             "development": {
-              "buildTarget": "tasty-lite:build:development"
+              "buildTarget": "sigmeda:build:development"
             }
           },
           "defaultConfiguration": "development"

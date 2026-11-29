@@ -26,7 +26,8 @@ describe('App', () => {
     const fixture = TestBed.createComponent(App);
     await fixture.whenStable();
     const compiled = fixture.nativeElement as HTMLElement;
-    expect(compiled.querySelector('header h1')?.textContent).toContain('Tasty-lite');
+    expect(compiled.querySelector('header h1')?.textContent).toContain('Sigmeda');
+    expect(compiled.querySelector('header .tagline')?.textContent).toBe('Measure the probability. Rehearse the trade.');
   });
 
   it('should link to the Stocks page in the nav', async () => {

@@ -12,7 +12,7 @@ type ApiStatus = 'checking' | HealthState;
   templateUrl: './app.html',
 })
 export class App {
-  protected readonly title = signal('Tasty-lite');
+  protected readonly title = signal('Sigmeda');
   protected readonly apiStatus = signal<ApiStatus>('checking');
 
   constructor() {

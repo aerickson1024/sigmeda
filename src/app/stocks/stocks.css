@@ -5,14 +5,10 @@
 }
 
 .count {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
   color: var(--text-muted);
 }
 
 .filter-toggle {
-  align-self: flex-end;
   display: block;
   padding: 0;
   border: 0;
@@ -32,27 +28,23 @@
 
 .filter-icon {
   display: block;
-  width: 1em;
-  height: 1em;
+  width: 1.5em;
+  height: 1.5em;
+}
+
+.filters-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
 }
 
 .filters {
-  display: grid;
-  grid-template-rows: 0fr;
-  transition: grid-template-rows 200ms ease;
+  flex: 1;
+  min-width: 0;
 }
 
-.filters.open {
-  grid-template-rows: 1fr;
-}
-
-.filters-inner {
-  min-height: 0;
-  overflow: hidden;
-}
-
-.filters.settled .filters-inner {
-  overflow: visible;
+.filters.closed {
+  visibility: hidden;
 }
 
 .filters-row {
@@ -77,8 +69,68 @@
   width: 16rem;
 }
 
-.filter-min-volume {
+.min-price-field {
+  display: flex;
   margin-left: auto;
+}
+
+.min-price-prefix {
+  padding: 0.35rem 0.25rem 0.35rem 0.5rem;
+  border: 1px solid var(--border);
+  border-right: 0;
+  background: var(--surface);
+  color: var(--text-muted);
+}
+
+.filter-min-price {
+  width: 3.025rem;
+  text-align: right;
+}
+
+.min-price-field .filter-min-price {
+  border-left: 0;
+}
+
+.filter-min-price {
+  appearance: textfield;
+}
+
+.filter-min-price:focus {
+  position: relative;
+  z-index: 1;
+}
+
+.filter-min-price::-webkit-inner-spin-button,
+.filter-min-price::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.min-price-field .filter-min-price {
+  border-right: 0;
+}
+
+.min-price-steps {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-left: 0;
+  background: var(--surface);
+}
+
+.min-price-steps button {
+  flex: 1;
+  padding: 0 0.4rem;
+  border: 0;
+  background: none;
+  color: var(--text-muted);
+  font-size: 0.55rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.min-price-steps button:hover {
+  color: var(--text);
 }
 
 .iv {
@@ -189,4 +241,12 @@ td {
 
 th.center .sort {
   padding-left: 1em;
+}
+
+.up {
+  color: #3fb950;
+}
+
+.down {
+  color: #f85149;
 }

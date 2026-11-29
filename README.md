@@ -1,14 +1,14 @@
-# tasty-lite
+# Sigmeda
 
-Angular front end for [tasty-lite-api](../tasty-lite-api), a FastAPI service that runs a Monte Carlo simulation of managed put credit spreads. The `/stocks` endpoint returns live Tastytrade data, while the Monte Carlo market data is simulated, so nothing here is a market prediction.
+Angular front end for [sigmeda-api](../sigmeda-api), a FastAPI service that runs a Monte Carlo simulation of managed put credit spreads. The `/symbols` endpoint returns live Tastytrade data, while the Monte Carlo market data is simulated, so nothing here is a market prediction.
 
 Keep this file current with every change to the site.
 
 ## Capabilities
 
 - Homepage with the app title and a live API health indicator.
-- Header, visually separated from the page, with the "Tasty-lite" title at the left and a nav bar at the right. The only link is Stocks, the homepage (`/`).
-- Stocks page: a table loaded from the API's `/stocks` endpoint with Description, Symbol, Volume, IV Rank (percent) and Last columns. It shows a loading state and an error message if the API cannot return data. Clicking a column header sorts by that column: first descending, then ascending, then back to the API order. Rows with missing values always sort last. A filter icon next to the result count opens a filter window (text, volume range and minimum IV rank); closing it clears the filters.
+- Header, visually separated from the page, with the "Sigmeda" title at the left and a nav bar at the right. The only link is Stocks, the homepage (`/`).
+- Stocks page: a table loaded in two steps. First the symbols come from the API's `/symbols` endpoint, then their volume and IV rank are requested from `POST /market-data` with `{"symbols": [...]}`. The table stays in its loading state until both finish, so it is never partly filled. It shows Description, Symbol, Price, Volume, IV Rank (percent) and Liq. Rank columns. Price comes from `/market-data` as US dollars, with the number green when above the open price and red when below; Liq. Rank always shows three decimals, and an error message if either request fails. Clicking a column header sorts by that column: first descending, then ascending, then back to the API order. Rows with missing values always sort last. A filter icon next to the result count opens a filter window (text, minimum price, volume range and minimum IV rank); closing it clears the filters.
 - A large checkmark to the right of the header title opens a WebSocket to `/api/ws/health` on the API. It is green when the server reports `ok`, yellow when it reports anything else, red when the socket is down (retrying every 3 seconds), and grey while first connecting.
 - Dark theme in shades of grey, defined as CSS variables in [src/styles.css](src/styles.css).
 
@@ -17,14 +17,14 @@ Not built yet: pages or UI for the API's `/compute`, `/evaluate` and `/analyze` 
 ## Prerequisites
 
 - Node.js and npm. Developed with Node 26 and npm 11.20 (see `packageManager` in [package.json](package.json)).
-- The sibling API repo, `tasty-lite-api`, set up per its own README.
+- The sibling API repo, `sigmeda-api`, set up per its own README.
 
 ## Run locally
 
 1. Start the API (it must listen on `http://localhost:8000`, the uvicorn default):
 
    ```bash
-   cd ../tasty-lite-api
+   cd ../sigmeda-api
    ./run.sh
    ```
 
@@ -60,13 +60,13 @@ Runs the unit tests with Vitest through the Angular CLI.
 npm run build
 ```
 
-Output goes to `dist/tasty-lite/browser`, a set of static files.
+Output goes to `dist/sigmeda/browser`, a set of static files.
 
 Both the front end and the API run locally during development. External hosting is TBD. Any host will have to serve the static files and route `/api/*` to the API, because the front end calls the API with relative `/api` URLs.
 
 ## Environment variables
 
-The front end needs no environment variables. Tastytrade credentials are read by the API from `tasty-lite-api/.env`; see its README.
+The front end needs no environment variables. Tastytrade credentials are read by the API from `sigmeda-api/.env`; see its README.
 
 Configuration lives in files:
 
