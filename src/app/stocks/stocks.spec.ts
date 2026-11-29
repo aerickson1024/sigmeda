@@ -31,6 +31,8 @@ interface StockPayload {
     implied_volatility_index?: number | null;
     liquidity_rank?: number | null;
     streamer_symbol?: string | null;
+    average_call_volume?: number | null;
+    average_put_volume?: number | null;
   }[];
 }
 
@@ -43,6 +45,13 @@ function flushStocks(payload: StockPayload): void {
       streamer_symbol: streamer_symbol ?? null,
     })),
   });
+  ctrl.expectOne('/api/option-volume').flush(
+    payload.items.map(({ symbol, average_call_volume, average_put_volume }) => ({
+      symbol,
+      average_call_volume: average_call_volume ?? null,
+      average_put_volume: average_put_volume ?? null,
+    })),
+  );
   if (payload.items.length === 0) return;
   ctrl.expectOne('/api/market-data').flush({
     items: payload.items.map(({ symbol, volume, iv_rank, implied_volatility_index, liquidity_rank, price, open }) => ({
@@ -91,6 +100,8 @@ describe('Stocks', () => {
           implied_volatility_index: 0.3333,
           liquidity_rank: 12.3456,
           streamer_symbol: '$SPY',
+          average_call_volume: 12345.67,
+          average_put_volume: 9876.54,
         },
       ],
     });
@@ -99,7 +110,7 @@ describe('Stocks', () => {
     const cells = Array.from(
       (fixture.nativeElement as HTMLElement).querySelectorAll('tbody tr:first-child td'),
     ).map((td) => td.textContent?.trim());
-    expect(cells).toEqual(['Test Co', 'SPY', '$512.50', '1,234,567', '45.7%', '33.3%', '12.346', '$SPY']);
+    expect(cells).toEqual(['Test Co', 'SPY', '$512.50', '1,234,567', '45.7%', '33.3%', '12.346', '$SPY', '12,346', '9,877']);
   });
 
   it('should sort by streamer symbol with missing values last', async () => {
@@ -118,7 +129,7 @@ describe('Stocks', () => {
 
   it('should left align streamer cells', async () => {
     const fixture = await loadStocks({ items: [{ symbol: 'AAA', streamer_symbol: 'AAA.X' }] });
-    const cell = (fixture.nativeElement as HTMLElement).querySelector('tbody tr td:last-child') as HTMLElement;
+    const cell = (fixture.nativeElement as HTMLElement).querySelector('tbody tr td:nth-child(8)') as HTMLElement;
     expect(cell.textContent?.trim()).toBe('AAA.X');
     expect(cell.classList).not.toContain('num');
     expect(cell.classList).not.toContain('center');
@@ -129,8 +140,8 @@ describe('Stocks', () => {
     const cells = Array.from(
       (fixture.nativeElement as HTMLElement).querySelectorAll('tbody tr:first-child td'),
     ).map((td) => td.textContent?.trim());
-    expect(cells).toEqual(['-', 'XYZ', '-', '-', '-', '-', '-', '-']);
-    const streamerCell = (fixture.nativeElement as HTMLElement).querySelector('tbody tr td:last-child');
+    expect(cells).toEqual(['-', 'XYZ', '-', '-', '-', '-', '-', '-', '-', '-']);
+    const streamerCell = (fixture.nativeElement as HTMLElement).querySelector('tbody tr td:nth-child(8)');
     expect(streamerCell?.classList).toContain('center');
   });
 
@@ -171,12 +182,13 @@ describe('Stocks', () => {
     ctrl
       .expectOne('/api/market-data')
       .flush({ items: [{ symbol: 'SPY', price: 10, open: 9, volume: 100, iv_rank: 0.5, implied_volatility_index: 0.25, liquidity_rank: 4 }] });
+    ctrl.expectOne('/api/option-volume').flush([]);
     fixture.detectChanges();
     await fixture.whenStable();
     const cells = Array.from(
       (fixture.nativeElement as HTMLElement).querySelectorAll('tbody tr:first-child td'),
     ).map((td) => td.textContent?.trim());
-    expect(cells).toEqual(['Test Co', 'SPY', '$10.00', '100', '50.0%', '25.0%', '4.000', '-']);
+    expect(cells).toEqual(['Test Co', 'SPY', '$10.00', '100', '50.0%', '25.0%', '4.000', '-', '-', '-']);
   });
 
   it('should show an error message when market data fails', async () => {
@@ -194,9 +206,80 @@ describe('Stocks', () => {
     const ctrl = TestBed.inject(HttpTestingController);
     ctrl.expectOne('/api/symbols').flush({ items: [] });
     ctrl.expectNone('/api/market-data');
+    ctrl.expectOne('/api/option-volume').flush([]);
     fixture.detectChanges();
     await fixture.whenStable();
     expect((fixture.nativeElement as HTMLElement).textContent).toContain('No matching stocks.');
+  });
+
+  it('should request option volume alongside symbols', () => {
+    TestBed.createComponent(Stocks);
+    const ctrl = TestBed.inject(HttpTestingController);
+    ctrl.expectOne('/api/symbols');
+    ctrl.expectOne('/api/option-volume');
+  });
+
+  it('should match option volume by symbol and show a dash when missing', async () => {
+    const fixture = TestBed.createComponent(Stocks);
+    const ctrl = TestBed.inject(HttpTestingController);
+    ctrl.expectOne('/api/symbols').flush({
+      items: [
+        { symbol: 'SPY', short_description: null },
+        { symbol: 'QQQ', short_description: null },
+      ],
+    });
+    ctrl.expectOne('/api/market-data').flush({ items: [] });
+    ctrl
+      .expectOne('/api/option-volume')
+      .flush([{ symbol: 'SPY', average_call_volume: 12345.67, average_put_volume: 9876.54 }]);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const rows = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('tbody tr')).map((tr) =>
+      Array.from(tr.querySelectorAll('td'))
+        .slice(-2)
+        .map((td) => td.textContent?.trim()),
+    );
+    expect(rows).toEqual([
+      ['12,346', '9,877'],
+      ['-', '-'],
+    ]);
+  });
+
+  it('should right align ADCV and ADPV cells', async () => {
+    const fixture = await loadStocks({ items: [{ symbol: 'AAA', average_call_volume: 1, average_put_volume: 2 }] });
+    const cells = Array.from(
+      (fixture.nativeElement as HTMLElement).querySelectorAll<HTMLElement>('tbody tr td:nth-child(n+9)'),
+    );
+    expect(cells).toHaveLength(2);
+    cells.forEach((cell) => expect(cell.classList).toContain('num'));
+  });
+
+  it('should sort by ADCV with missing values last', async () => {
+    const fixture = await loadStocks({
+      items: [
+        { symbol: 'LOW', average_call_volume: 100 },
+        { symbol: 'NONE', average_call_volume: null },
+        { symbol: 'HIGH', average_call_volume: 500 },
+      ],
+    });
+    clickHeader(fixture, 8);
+    expect(symbolOrder(fixture)).toEqual(['HIGH', 'LOW', 'NONE']);
+    clickHeader(fixture, 8);
+    expect(symbolOrder(fixture)).toEqual(['LOW', 'HIGH', 'NONE']);
+  });
+
+  it('should show an error and log it when option volume fails', async () => {
+    const logError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const fixture = TestBed.createComponent(Stocks);
+    const ctrl = TestBed.inject(HttpTestingController);
+    ctrl.expectOne('/api/symbols').flush({ items: [{ symbol: 'SPY', short_description: null }] });
+    ctrl.expectOne('/api/market-data').flush({ items: [] });
+    ctrl.expectOne('/api/option-volume').flush(null, { status: 502, statusText: 'Bad Gateway' });
+    fixture.detectChanges();
+    await fixture.whenStable();
+    expect((fixture.nativeElement as HTMLElement).textContent).toContain('Could not load stocks.');
+    expect(logError).toHaveBeenCalled();
+    logError.mockRestore();
   });
 
   it('should sort descending, then ascending, then restore API order', async () => {

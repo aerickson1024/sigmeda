@@ -18,7 +18,9 @@ export type SortKey =
   | 'iv_rank'
   | 'implied_volatility_index'
   | 'liquidity_rank'
-  | 'streamer_symbol';
+  | 'streamer_symbol'
+  | 'average_call_volume'
+  | 'average_put_volume';
 
 interface SortState {
   key: SortKey;
@@ -92,7 +94,10 @@ export class Stocks {
   protected readonly view = toSignal(
     this.api.getStocks().pipe(
       map((rows): StocksView => ({ loading: false, error: false, rows })),
-      catchError(() => of<StocksView>({ loading: false, error: true, rows: [] })),
+      catchError((err) => {
+        console.error(err);
+        return of<StocksView>({ loading: false, error: true, rows: [] });
+      }),
     ),
     { initialValue: { loading: true, error: false, rows: [] } as StocksView },
   );

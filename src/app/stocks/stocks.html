@@ -159,16 +159,26 @@
           Streamer<span class="arrow" aria-hidden="true">{{ arrow('streamer_symbol') }}</span>
         </button>
       </th>
+      <th class="center fit" [attr.aria-sort]="ariaSort('average_call_volume')">
+        <button type="button" class="sort" (click)="sortBy('average_call_volume')">
+          ADCV<span class="arrow" aria-hidden="true">{{ arrow('average_call_volume') }}</span>
+        </button>
+      </th>
+      <th class="center fit" [attr.aria-sort]="ariaSort('average_put_volume')">
+        <button type="button" class="sort" (click)="sortBy('average_put_volume')">
+          ADPV<span class="arrow" aria-hidden="true">{{ arrow('average_put_volume') }}</span>
+        </button>
+      </th>
     </tr>
   </thead>
   <tbody>
     @if (view().loading) {
       <tr>
-          <td class="empty" colspan="8">Loading...</td>
+          <td class="empty" colspan="10">Loading...</td>
       </tr>
     } @else if (view().error) {
       <tr>
-          <td class="empty" colspan="8">Could not load stocks.</td>
+          <td class="empty" colspan="10">Could not load stocks.</td>
       </tr>
     } @else {
       @for (row of sortedRows(); track row.symbol) {
@@ -181,10 +191,12 @@
           <td class="fit" [class.num]="row.implied_volatility_index !== null" [class.center]="row.implied_volatility_index === null">{{ row.implied_volatility_index === null ? '-' : ((row.implied_volatility_index * 100 | number: '1.1-1') + '%') }}</td>
           <td class="fit" [class.num]="row.liquidity_rank !== null" [class.center]="row.liquidity_rank === null">{{ row.liquidity_rank === null ? '-' : (row.liquidity_rank | number: '1.3-3') }}</td>
           <td class="fit" [class.center]="row.streamer_symbol === null">{{ row.streamer_symbol ?? '-' }}</td>
+          <td class="fit" [class.num]="row.average_call_volume !== null" [class.center]="row.average_call_volume === null">{{ row.average_call_volume === null ? '-' : (row.average_call_volume | number: '1.0-0') }}</td>
+          <td class="fit" [class.num]="row.average_put_volume !== null" [class.center]="row.average_put_volume === null">{{ row.average_put_volume === null ? '-' : (row.average_put_volume | number: '1.0-0') }}</td>
         </tr>
       } @empty {
         <tr>
-          <td class="empty" colspan="8">No matching stocks.</td>
+          <td class="empty" colspan="10">No matching stocks.</td>
         </tr>
       }
     }
