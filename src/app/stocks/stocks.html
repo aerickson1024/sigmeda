@@ -82,34 +82,60 @@
           </option>
         }
       </select>
-      <div class="iv" role="group" tabindex="0" aria-label="Minimum IV rank">
-        IV rank &ge; {{ minIv() }}%
+      <div class="iv" role="group" tabindex="0" aria-label="IV rank range">
+        IV rank {{ minIv() }}% &ndash; {{ maxIv() }}%
         <div class="iv-popover">
-          <input
-            type="range"
-            class="filter-iv-range"
-            min="0"
-            max="100"
-            step="1"
-            aria-label="Minimum IV rank value"
-            [value]="minIv()"
-            (input)="onMinIv($event)"
-          />
+          <div class="dual-range">
+            <input
+              type="range"
+              class="filter-iv-min"
+              [class.lower-on-top]="minIv() > 50"
+              min="0"
+              max="100"
+              step="1"
+              aria-label="Lower IV rank bound"
+              [value]="minIv()"
+              (input)="onMinIv($event)"
+            />
+            <input
+              type="range"
+              class="filter-iv-max"
+              min="0"
+              max="100"
+              step="1"
+              aria-label="Upper IV rank bound"
+              [value]="maxIv()"
+              (input)="onMaxIv($event)"
+            />
+          </div>
         </div>
       </div>
-      <div class="iv iv-index" role="group" tabindex="0" aria-label="Minimum IV index">
-        IV index &ge; {{ minIvIndex() }}%
+      <div class="iv iv-index" role="group" tabindex="0" aria-label="IV index range">
+        IV index {{ minIvIndex() }}% &ndash; {{ maxIvIndex() }}%
         <div class="iv-popover">
-          <input
-            type="range"
-            class="filter-iv-index-range"
-            min="0"
-            max="100"
-            step="1"
-            aria-label="Minimum IV index value"
-            [value]="minIvIndex()"
-            (input)="onMinIvIndex($event)"
-          />
+          <div class="dual-range">
+            <input
+              type="range"
+              class="filter-iv-index-min"
+              [class.lower-on-top]="minIvIndex() > 50"
+              min="0"
+              max="100"
+              step="1"
+              aria-label="Lower IV index bound"
+              [value]="minIvIndex()"
+              (input)="onMinIvIndex($event)"
+            />
+            <input
+              type="range"
+              class="filter-iv-index-max"
+              min="0"
+              max="100"
+              step="1"
+              aria-label="Upper IV index bound"
+              [value]="maxIvIndex()"
+              (input)="onMaxIvIndex($event)"
+            />
+          </div>
         </div>
       </div>
     </div>

@@ -520,14 +520,69 @@ describe('Stocks', () => {
     expect(minOptions.map((o) => o.disabled)).toEqual([false, false, false, false, true, true, true]);
   });
 
-  it('should show only IV rank at or above the filter', async () => {
+  it('should show only IV rank at or above the lower bound', async () => {
     const fixture = await loadStocks({ items });
     openFilters(fixture);
-    setField(fixture, '.filter-iv-range', '20', 'input');
+    setField(fixture, '.filter-iv-min', '20', 'input');
     expect(symbolOrder(fixture)).toEqual(['BBB', 'AAA']);
   });
 
-  it('should show only IV index at or above the filter', async () => {
+  it('should show only IV rank at or below the upper bound', async () => {
+    const fixture = await loadStocks({ items });
+    openFilters(fixture);
+    setField(fixture, '.filter-iv-max', '30', 'input');
+    expect(symbolOrder(fixture)).toEqual(['BBB', 'CCC']);
+  });
+
+  it('should keep IV rank inclusive between both bounds', async () => {
+    const fixture = await loadStocks({ items });
+    openFilters(fixture);
+    setField(fixture, '.filter-iv-min', '10', 'input');
+    setField(fixture, '.filter-iv-max', '20', 'input');
+    expect(symbolOrder(fixture)).toEqual(['BBB', 'CCC']);
+  });
+
+  it('should hide rows without IV rank when either bound is moved', async () => {
+    const fixture = await loadStocks({
+      items: [
+        { symbol: 'NONE', iv_rank: null },
+        { symbol: 'HAS', iv_rank: 0.3 },
+      ],
+    });
+    openFilters(fixture);
+    setField(fixture, '.filter-iv-max', '90', 'input');
+    expect(symbolOrder(fixture)).toEqual(['HAS']);
+  });
+
+  it('should keep the lower bound one point below the upper bound', async () => {
+    const fixture = await loadStocks({ items });
+    openFilters(fixture);
+    setField(fixture, '.filter-iv-min', '100', 'input');
+    const lower = (fixture.nativeElement as HTMLElement).querySelector<HTMLInputElement>('.filter-iv-min')!;
+    expect(lower.value).toBe('99');
+  });
+
+  it('should keep the upper bound one point above the lower bound', async () => {
+    const fixture = await loadStocks({ items });
+    openFilters(fixture);
+    setField(fixture, '.filter-iv-min', '50', 'input');
+    setField(fixture, '.filter-iv-max', '10', 'input');
+    const upper = (fixture.nativeElement as HTMLElement).querySelector<HTMLInputElement>('.filter-iv-max')!;
+    expect(upper.value).toBe('51');
+  });
+
+  it('should reset the IV rank bounds when the filter window closes', async () => {
+    const fixture = await loadStocks({ items });
+    openFilters(fixture);
+    setField(fixture, '.filter-iv-min', '10', 'input');
+    setField(fixture, '.filter-iv-max', '20', 'input');
+    toggleFilters(fixture);
+    expect(symbolOrder(fixture)).toEqual(['BBB', 'AAA', 'CCC']);
+    const upper = (fixture.nativeElement as HTMLElement).querySelector<HTMLInputElement>('.filter-iv-max')!;
+    expect(upper.value).toBe('100');
+  });
+
+  it('should show only IV index at or above the lower bound', async () => {
     const fixture = await loadStocks({
       items: [
         { symbol: 'LOW', implied_volatility_index: 0.1 },
@@ -536,8 +591,60 @@ describe('Stocks', () => {
       ],
     });
     openFilters(fixture);
-    setField(fixture, '.filter-iv-index-range', '20', 'input');
+    setField(fixture, '.filter-iv-index-min', '20', 'input');
     expect(symbolOrder(fixture)).toEqual(['HIGH']);
+  });
+
+  it('should show only IV index at or below the upper bound', async () => {
+    const fixture = await loadStocks({
+      items: [
+        { symbol: 'LOW', implied_volatility_index: 0.1 },
+        { symbol: 'NONE', implied_volatility_index: null },
+        { symbol: 'HIGH', implied_volatility_index: 0.4 },
+      ],
+    });
+    openFilters(fixture);
+    setField(fixture, '.filter-iv-index-max', '30', 'input');
+    expect(symbolOrder(fixture)).toEqual(['LOW']);
+  });
+
+  it('should keep IV index inclusive between both bounds', async () => {
+    const fixture = await loadStocks({
+      items: [
+        { symbol: 'LOW', implied_volatility_index: 0.1 },
+        { symbol: 'NONE', implied_volatility_index: null },
+        { symbol: 'HIGH', implied_volatility_index: 0.4 },
+      ],
+    });
+    openFilters(fixture);
+    setField(fixture, '.filter-iv-index-min', '10', 'input');
+    setField(fixture, '.filter-iv-index-max', '40', 'input');
+    expect(symbolOrder(fixture)).toEqual(['LOW', 'HIGH']);
+  });
+
+  it('should keep the IV index lower bound one point below the upper bound', async () => {
+    const fixture = await loadStocks({ items });
+    openFilters(fixture);
+    setField(fixture, '.filter-iv-index-min', '100', 'input');
+    const lower = (fixture.nativeElement as HTMLElement).querySelector<HTMLInputElement>('.filter-iv-index-min')!;
+    expect(lower.value).toBe('99');
+  });
+
+  it('should reset the IV index bounds when the filter window closes', async () => {
+    const fixture = await loadStocks({
+      items: [
+        { symbol: 'LOW', implied_volatility_index: 0.1 },
+        { symbol: 'NONE', implied_volatility_index: null },
+        { symbol: 'HIGH', implied_volatility_index: 0.4 },
+      ],
+    });
+    openFilters(fixture);
+    setField(fixture, '.filter-iv-index-min', '10', 'input');
+    setField(fixture, '.filter-iv-index-max', '20', 'input');
+    toggleFilters(fixture);
+    expect(symbolOrder(fixture)).toEqual(['LOW', 'NONE', 'HIGH']);
+    const upper = (fixture.nativeElement as HTMLElement).querySelector<HTMLInputElement>('.filter-iv-index-max')!;
+    expect(upper.value).toBe('100');
   });
 
   it('should count visible rows and clear filters when the panel closes', async () => {

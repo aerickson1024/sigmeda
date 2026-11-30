@@ -38,6 +38,7 @@ function compareRows(a: Stock, b: Stock, key: SortKey, sign: number): number {
 const VOLUME_MIN_OPTIONS = [100_000, 500_000, 1_000_000, 2_500_000, 5_000_000, 10_000_000];
 const VOLUME_MAX_OPTIONS = [500_000, 1_000_000, 2_500_000, 5_000_000, 10_000_000, 25_000_000];
 const FILTER_DEBOUNCE_MS = 500;
+const IV_MIN_GAP = 1;
 
 interface FilterCriteria {
   text: string;
@@ -45,7 +46,9 @@ interface FilterCriteria {
   maxVol: number | null;
   minPrice: number | null;
   minIv: number;
+  maxIv: number;
   minIvIndex: number;
+  maxIvIndex: number;
 }
 
 function matchesFilters(
@@ -55,7 +58,9 @@ function matchesFilters(
   maxVol: number | null,
   minPrice: number | null,
   minIv: number,
+  maxIv: number,
   minIvIndex: number,
+  maxIvIndex: number,
 ): boolean {
   if (text && !(row.description?.toLowerCase().includes(text) || row.symbol.toLowerCase().includes(text))) {
     return false;
@@ -66,9 +71,15 @@ function matchesFilters(
     if (maxVol !== null && row.volume > maxVol) return false;
   }
   if (minPrice !== null && (row.price === null || row.price < minPrice)) return false;
-  if (minIv > 0 && (row.iv_rank === null || Math.round(row.iv_rank * 1000) / 10 < minIv)) return false;
-  if (minIvIndex > 0 && (row.implied_volatility_index === null || Math.round(row.implied_volatility_index * 1000) / 10 < minIvIndex)) {
-    return false;
+  if (minIv > 0 || maxIv < 100) {
+    if (row.iv_rank === null) return false;
+    const ivRank = Math.round(row.iv_rank * 1000) / 10;
+    if (ivRank < minIv || ivRank > maxIv) return false;
+  }
+  if (minIvIndex > 0 || maxIvIndex < 100) {
+    if (row.implied_volatility_index === null) return false;
+    const ivIndex = Math.round(row.implied_volatility_index * 1000) / 10;
+    if (ivIndex < minIvIndex || ivIndex > maxIvIndex) return false;
   }
   return true;
 }
@@ -111,7 +122,9 @@ export class Stocks {
   protected readonly minPrice = signal<number | null>(null);
   protected readonly minPriceText = signal('');
   protected readonly minIv = signal(0);
+  protected readonly maxIv = signal(100);
   protected readonly minIvIndex = signal(0);
+  protected readonly maxIvIndex = signal(100);
   protected readonly minOptions = VOLUME_MIN_OPTIONS;
   protected readonly maxOptions = VOLUME_MAX_OPTIONS;
 
@@ -121,15 +134,17 @@ export class Stocks {
     maxVol: null,
     minPrice: null,
     minIv: 0,
+    maxIv: 100,
     minIvIndex: 0,
+    maxIvIndex: 100,
   });
   private applyTimer: ReturnType<typeof setTimeout> | undefined;
 
   protected readonly filteredRows = computed(() => {
-    const { text, minVol, maxVol, minPrice, minIv, minIvIndex } = this.applied();
+    const { text, minVol, maxVol, minPrice, minIv, maxIv, minIvIndex, maxIvIndex } = this.applied();
     const query = text.trim().toLowerCase();
     return this.view().rows.filter((row) =>
-      matchesFilters(row, query, minVol, maxVol, minPrice, minIv, minIvIndex),
+      matchesFilters(row, query, minVol, maxVol, minPrice, minIv, maxIv, minIvIndex, maxIvIndex),
     );
   });
 
@@ -214,12 +229,34 @@ export class Stocks {
   }
 
   protected onMinIv(event: Event): void {
-    this.minIv.set(Number((event.target as HTMLInputElement).value));
+    const input = event.target as HTMLInputElement;
+    const value = Math.min(Number(input.value), this.maxIv() - IV_MIN_GAP);
+    input.value = String(value);
+    this.minIv.set(value);
+    this.scheduleApply();
+  }
+
+  protected onMaxIv(event: Event): void {
+    const input = event.target as HTMLInputElement;
+    const value = Math.max(Number(input.value), this.minIv() + IV_MIN_GAP);
+    input.value = String(value);
+    this.maxIv.set(value);
     this.scheduleApply();
   }
 
   protected onMinIvIndex(event: Event): void {
-    this.minIvIndex.set(Number((event.target as HTMLInputElement).value));
+    const input = event.target as HTMLInputElement;
+    const value = Math.min(Number(input.value), this.maxIvIndex() - IV_MIN_GAP);
+    input.value = String(value);
+    this.minIvIndex.set(value);
+    this.scheduleApply();
+  }
+
+  protected onMaxIvIndex(event: Event): void {
+    const input = event.target as HTMLInputElement;
+    const value = Math.max(Number(input.value), this.minIvIndex() + IV_MIN_GAP);
+    input.value = String(value);
+    this.maxIvIndex.set(value);
     this.scheduleApply();
   }
 
@@ -241,7 +278,9 @@ export class Stocks {
     this.minPrice.set(null);
     this.minPriceText.set('');
     this.minIv.set(0);
+    this.maxIv.set(100);
     this.minIvIndex.set(0);
+    this.maxIvIndex.set(100);
     this.applyNow();
   }
 
@@ -258,7 +297,9 @@ export class Stocks {
       maxVol: this.maxVol(),
       minPrice: this.minPrice(),
       minIv: this.minIv(),
+      maxIv: this.maxIv(),
       minIvIndex: this.minIvIndex(),
+      maxIvIndex: this.maxIvIndex(),
     });
   }
 
