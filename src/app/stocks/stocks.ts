@@ -39,6 +39,8 @@ const VOLUME_MIN_OPTIONS = [100_000, 500_000, 1_000_000, 2_500_000, 5_000_000, 1
 const VOLUME_MAX_OPTIONS = [500_000, 1_000_000, 2_500_000, 5_000_000, 10_000_000, 25_000_000];
 const FILTER_DEBOUNCE_MS = 500;
 const IV_MIN_GAP = 1;
+const IV_RANK_DEFAULT = { min: 50, max: 75 };
+const IV_INDEX_DEFAULT = { min: 30, max: 60 };
 
 interface FilterCriteria {
   text: string;
@@ -121,10 +123,10 @@ export class Stocks {
   protected readonly maxVol = signal<number | null>(null);
   protected readonly minPrice = signal<number | null>(null);
   protected readonly minPriceText = signal('');
-  protected readonly minIv = signal(0);
-  protected readonly maxIv = signal(100);
-  protected readonly minIvIndex = signal(0);
-  protected readonly maxIvIndex = signal(100);
+  protected readonly minIv = signal(IV_RANK_DEFAULT.min);
+  protected readonly maxIv = signal(IV_RANK_DEFAULT.max);
+  protected readonly minIvIndex = signal(IV_INDEX_DEFAULT.min);
+  protected readonly maxIvIndex = signal(IV_INDEX_DEFAULT.max);
   protected readonly minOptions = VOLUME_MIN_OPTIONS;
   protected readonly maxOptions = VOLUME_MAX_OPTIONS;
 
@@ -133,10 +135,10 @@ export class Stocks {
     minVol: null,
     maxVol: null,
     minPrice: null,
-    minIv: 0,
-    maxIv: 100,
-    minIvIndex: 0,
-    maxIvIndex: 100,
+    minIv: IV_RANK_DEFAULT.min,
+    maxIv: IV_RANK_DEFAULT.max,
+    minIvIndex: IV_INDEX_DEFAULT.min,
+    maxIvIndex: IV_INDEX_DEFAULT.max,
   });
   private applyTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -182,7 +184,15 @@ export class Stocks {
   }
 
   protected toggleFilters(): void {
-    if (this.filtersOpen()) this.clearFilters();
+    if (this.filtersOpen()) {
+      this.clearFilters();
+    } else {
+      this.minIv.set(IV_RANK_DEFAULT.min);
+      this.maxIv.set(IV_RANK_DEFAULT.max);
+      this.minIvIndex.set(IV_INDEX_DEFAULT.min);
+      this.maxIvIndex.set(IV_INDEX_DEFAULT.max);
+      this.applyNow();
+    }
     this.filtersOpen.update((open) => !open);
   }
 

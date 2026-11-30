@@ -66,11 +66,36 @@ function flushStocks(payload: StockPayload): void {
   });
 }
 
-async function loadStocks(payload: StockPayload): Promise<ComponentFixture<Stocks>> {
+async function loadWithDefaults(payload: StockPayload): Promise<ComponentFixture<Stocks>> {
   const fixture = TestBed.createComponent(Stocks);
   flushStocks(payload);
   fixture.detectChanges();
   await fixture.whenStable();
+  return fixture;
+}
+
+// Sets both IV ranges to the full 0-100 scale so tests that are not about IV see every row.
+function widenIvFilters(fixture: ComponentFixture<Stocks>): void {
+  const el = fixture.nativeElement as HTMLElement;
+  const fields: [string, string][] = [
+    ['.filter-iv-min', '0'],
+    ['.filter-iv-max', '100'],
+    ['.filter-iv-index-min', '0'],
+    ['.filter-iv-index-max', '100'],
+  ];
+  for (const [selector, value] of fields) {
+    const input = el.querySelector<HTMLInputElement>(selector)!;
+    input.value = value;
+    input.dispatchEvent(new Event('input'));
+  }
+  fixture.detectChanges();
+  vi.advanceTimersByTime(500);
+  fixture.detectChanges();
+}
+
+async function loadStocks(payload: StockPayload): Promise<ComponentFixture<Stocks>> {
+  const fixture = await loadWithDefaults(payload);
+  widenIvFilters(fixture);
   return fixture;
 }
 
@@ -107,6 +132,7 @@ describe('Stocks', () => {
     });
     fixture.detectChanges();
     await fixture.whenStable();
+    widenIvFilters(fixture);
     const cells = Array.from(
       (fixture.nativeElement as HTMLElement).querySelectorAll('tbody tr:first-child td'),
     ).map((td) => td.textContent?.trim());
@@ -185,6 +211,7 @@ describe('Stocks', () => {
     ctrl.expectOne('/api/option-volume').flush([]);
     fixture.detectChanges();
     await fixture.whenStable();
+    widenIvFilters(fixture);
     const cells = Array.from(
       (fixture.nativeElement as HTMLElement).querySelectorAll('tbody tr:first-child td'),
     ).map((td) => td.textContent?.trim());
@@ -234,6 +261,7 @@ describe('Stocks', () => {
       .flush([{ symbol: 'SPY', average_call_volume: 12345.67, average_put_volume: 9876.54 }]);
     fixture.detectChanges();
     await fixture.whenStable();
+    widenIvFilters(fixture);
     const rows = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('tbody tr')).map((tr) =>
       Array.from(tr.querySelectorAll('td'))
         .slice(-2)
@@ -693,5 +721,45 @@ describe('Stocks', () => {
     vi.advanceTimersByTime(500);
     fixture.detectChanges();
     expect(symbolOrder(fixture)).toEqual(['BBB', 'AAA', 'CCC']);
+  });
+
+  it('should apply the default IV rank 50-75 and IV index 30-60 ranges on load', async () => {
+    const fixture = await loadWithDefaults({
+      items: [
+        { symbol: 'LOW', iv_rank: 0.2, implied_volatility_index: 0.2 },
+        { symbol: 'IN', iv_rank: 0.6, implied_volatility_index: 0.45 },
+        { symbol: 'HIGH', iv_rank: 0.9, implied_volatility_index: 0.8 },
+      ],
+    });
+    const el = fixture.nativeElement as HTMLElement;
+    expect(el.querySelector<HTMLInputElement>('.filter-iv-min')!.value).toBe('50');
+    expect(el.querySelector<HTMLInputElement>('.filter-iv-max')!.value).toBe('75');
+    expect(el.querySelector<HTMLInputElement>('.filter-iv-index-min')!.value).toBe('30');
+    expect(el.querySelector<HTMLInputElement>('.filter-iv-index-max')!.value).toBe('60');
+    expect(symbolOrder(fixture)).toEqual(['IN']);
+  });
+
+  it('should restore the default ranges when the filter panel reopens', async () => {
+    const fixture = await loadStocks({ items });
+    toggleFilters(fixture);
+    toggleFilters(fixture);
+    const el = fixture.nativeElement as HTMLElement;
+    expect(el.querySelector<HTMLInputElement>('.filter-iv-min')!.value).toBe('50');
+    expect(el.querySelector<HTMLInputElement>('.filter-iv-max')!.value).toBe('75');
+    expect(el.querySelector<HTMLInputElement>('.filter-iv-index-min')!.value).toBe('30');
+    expect(el.querySelector<HTMLInputElement>('.filter-iv-index-max')!.value).toBe('60');
+  });
+
+  it('should show all rows when the filter panel closes after loading with defaults', async () => {
+    const fixture = await loadWithDefaults({
+      items: [
+        { symbol: 'LOW', iv_rank: 0.2, implied_volatility_index: 0.2 },
+        { symbol: 'IN', iv_rank: 0.6, implied_volatility_index: 0.45 },
+        { symbol: 'HIGH', iv_rank: 0.9, implied_volatility_index: 0.8 },
+      ],
+    });
+    expect(symbolOrder(fixture)).toEqual(['IN']);
+    toggleFilters(fixture);
+    expect(symbolOrder(fixture)).toEqual(['LOW', 'IN', 'HIGH']);
   });
 });
