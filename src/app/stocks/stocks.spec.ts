@@ -478,6 +478,70 @@ describe('Stocks', () => {
     expect(filtersPanel(fixture).classList.contains('closed')).toBe(false);
   });
 
+  it('should clear only the text filter on ctrl+click', async () => {
+    const fixture = await loadStocks({ items });
+    openFilters(fixture);
+    setField(fixture, '.filter-text', 'corp', 'input');
+    setField(fixture, '.filter-min-price', '15', 'input');
+    ctrlClickField(fixture, '.filter-text');
+    expect((fixture.nativeElement as HTMLElement).querySelector<HTMLInputElement>('.filter-text')!.value).toBe('');
+    expect(symbolOrder(fixture)).toEqual(['BBB']);
+    expect((fixture.nativeElement as HTMLElement).querySelector<HTMLInputElement>('.filter-min-price')!.value).toBe('15');
+  });
+
+  it('should clear the minimum price on ctrl+click', async () => {
+    const fixture = await loadStocks({ items });
+    openFilters(fixture);
+    setField(fixture, '.filter-min-price', '15', 'input');
+    ctrlClickField(fixture, '.filter-min-price');
+    expect((fixture.nativeElement as HTMLElement).querySelector<HTMLInputElement>('.filter-min-price')!.value).toBe('');
+    expect(symbolOrder(fixture)).toEqual(['BBB', 'AAA', 'CCC']);
+  });
+
+  it('should reset the minimum volume to its default on ctrl+click', async () => {
+    const fixture = await loadStocks({
+      items: [
+        { symbol: 'LOW', volume: 100000, iv_rank: 0.1 },
+        { symbol: 'HIGH', volume: 2500000, iv_rank: 0.1 },
+      ],
+    });
+    openFilters(fixture);
+    setField(fixture, '.filter-min-volume', '500000', 'change');
+    expect(symbolOrder(fixture)).toEqual(['HIGH']);
+    ctrlClickField(fixture, '.filter-min-volume');
+    expect((fixture.nativeElement as HTMLElement).querySelector<HTMLSelectElement>('.filter-min-volume')!.value).toBe('');
+    expect(symbolOrder(fixture)).toEqual(['LOW', 'HIGH']);
+  });
+
+  it('should reset the IV rank bounds to 0-100 on ctrl+click', async () => {
+    const fixture = await loadStocks({ items });
+    openFilters(fixture);
+    setField(fixture, '.filter-iv-min', '20', 'input');
+    setField(fixture, '.filter-iv-max', '30', 'input');
+    expect(symbolOrder(fixture)).toEqual(['BBB']);
+    ctrlClickField(fixture, '.iv');
+    const root = fixture.nativeElement as HTMLElement;
+    expect(root.querySelector<HTMLInputElement>('.filter-iv-min')!.value).toBe('0');
+    expect(root.querySelector<HTMLInputElement>('.filter-iv-max')!.value).toBe('100');
+    expect(symbolOrder(fixture)).toEqual(['BBB', 'AAA', 'CCC']);
+  });
+
+  it('should not clear a filter on a plain click', async () => {
+    const fixture = await loadStocks({ items });
+    openFilters(fixture);
+    setField(fixture, '.filter-text', 'corp', 'input');
+    ctrlClickField(fixture, '.filter-text', false);
+    expect((fixture.nativeElement as HTMLElement).querySelector<HTMLInputElement>('.filter-text')!.value).toBe('corp');
+    expect(symbolOrder(fixture)).toEqual(['BBB']);
+  });
+
+  function ctrlClickField(fixture: ComponentFixture<Stocks>, selector: string, ctrlKey = true): void {
+    const el = (fixture.nativeElement as HTMLElement).querySelector(selector)!;
+    el.dispatchEvent(new MouseEvent('mousedown', { ctrlKey, bubbles: true, cancelable: true }));
+    vi.advanceTimersByTime(500);
+    fixture.detectChanges();
+  }
+
   function openFilters(fixture: ComponentFixture<Stocks>): void {
     if (filtersPanel(fixture).classList.contains('closed')) toggleFilters(fixture);
   }

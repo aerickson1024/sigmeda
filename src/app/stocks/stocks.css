@@ -63,6 +63,7 @@
   background: var(--surface);
   color: var(--text);
   font: inherit;
+  cursor: pointer;
 }
 
 .filter-text {
@@ -135,6 +136,7 @@
 
 .iv {
   position: relative;
+  cursor: pointer;
   padding: 0.35rem 0.5rem;
   border: 1px solid var(--border);
   background: var(--surface);

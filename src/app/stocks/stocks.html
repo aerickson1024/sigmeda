@@ -42,6 +42,7 @@
         aria-label="Filter by symbol or description"
         [value]="text()"
         (input)="onText($event)"
+        (mousedown)="ctrlClear($event, 'text')"
       />
       <div class="min-price-field">
         <span class="min-price-prefix" aria-hidden="true">$</span>
@@ -55,6 +56,7 @@
           aria-label="Minimum price"
           [value]="minPriceText()"
           (input)="onMinPrice($event)"
+          (mousedown)="ctrlClear($event, 'minPrice')"
           (blur)="onMinPriceBlur()"
         />
         <div class="min-price-steps">
@@ -66,7 +68,12 @@
           </button>
         </div>
       </div>
-      <select class="filter-min-volume" aria-label="Minimum volume" (change)="onMinVolume($event)">
+      <select
+        class="filter-min-volume"
+        aria-label="Minimum volume"
+        (change)="onMinVolume($event)"
+        (mousedown)="ctrlClear($event, 'minVolume')"
+      >
         <option value="" [selected]="minVol() === null">Lower Vol.</option>
         @for (v of minOptions; track v) {
           <option [value]="v" [selected]="v === minVol()" [disabled]="minDisabled(v)">
@@ -74,7 +81,12 @@
           </option>
         }
       </select>
-      <select class="filter-max-volume" aria-label="Maximum volume" (change)="onMaxVolume($event)">
+      <select
+        class="filter-max-volume"
+        aria-label="Maximum volume"
+        (change)="onMaxVolume($event)"
+        (mousedown)="ctrlClear($event, 'maxVolume')"
+      >
         <option value="" [selected]="maxVol() === null">Upper Vol.</option>
         @for (v of maxOptions; track v) {
           <option [value]="v" [selected]="v === maxVol()" [disabled]="maxDisabled(v)">
@@ -82,7 +94,13 @@
           </option>
         }
       </select>
-      <div class="iv" role="group" tabindex="0" aria-label="IV rank range">
+      <div
+        class="iv"
+        role="group"
+        tabindex="0"
+        aria-label="IV rank range"
+        (mousedown)="ctrlClear($event, 'iv')"
+      >
         IV rank {{ minIv() }}% &ndash; {{ maxIv() }}%
         <div class="iv-popover">
           <div class="dual-range">
@@ -110,7 +128,13 @@
           </div>
         </div>
       </div>
-      <div class="iv iv-index" role="group" tabindex="0" aria-label="IV index range">
+      <div
+        class="iv iv-index"
+        role="group"
+        tabindex="0"
+        aria-label="IV index range"
+        (mousedown)="ctrlClear($event, 'ivIndex')"
+      >
         IV index {{ minIvIndex() }}% &ndash; {{ maxIvIndex() }}%
         <div class="iv-popover">
           <div class="dual-range">

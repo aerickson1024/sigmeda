@@ -41,6 +41,7 @@ const FILTER_DEBOUNCE_MS = 500;
 const IV_MIN_GAP = 1;
 const IV_RANK_DEFAULT = { min: 50, max: 75 };
 const IV_INDEX_DEFAULT = { min: 30, max: 60 };
+type FilterTarget = 'text' | 'minPrice' | 'minVolume' | 'maxVolume' | 'iv' | 'ivIndex';
 
 interface FilterCriteria {
   text: string;
@@ -267,6 +268,35 @@ export class Stocks {
     const value = Math.max(Number(input.value), this.minIvIndex() + IV_MIN_GAP);
     input.value = String(value);
     this.maxIvIndex.set(value);
+    this.scheduleApply();
+  }
+
+  protected ctrlClear(event: MouseEvent, target: FilterTarget): void {
+    if (!event.ctrlKey) return;
+    event.preventDefault();
+    switch (target) {
+      case 'text':
+        this.text.set('');
+        break;
+      case 'minPrice':
+        this.minPrice.set(null);
+        this.minPriceText.set('');
+        break;
+      case 'minVolume':
+        this.minVol.set(null);
+        break;
+      case 'maxVolume':
+        this.maxVol.set(null);
+        break;
+      case 'iv':
+        this.minIv.set(0);
+        this.maxIv.set(100);
+        break;
+      case 'ivIndex':
+        this.minIvIndex.set(0);
+        this.maxIvIndex.set(100);
+        break;
+    }
     this.scheduleApply();
   }
 
