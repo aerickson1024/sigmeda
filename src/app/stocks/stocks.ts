@@ -102,7 +102,10 @@ export class Stocks {
   private readonly api = inject(ApiService);
 
   constructor() {
-    inject(DestroyRef).onDestroy(() => this.cancelPending());
+    inject(DestroyRef).onDestroy(() => {
+      this.cancelPending();
+      clearTimeout(this.toastTimer);
+    });
   }
 
   protected readonly view = toSignal(
@@ -142,6 +145,10 @@ export class Stocks {
     maxIvIndex: IV_INDEX_DEFAULT.max,
   });
   private applyTimer: ReturnType<typeof setTimeout> | undefined;
+
+  protected readonly toasts = signal<{ id: number; message: string }[]>([]);
+  private toastId = 0;
+  private toastTimer: ReturnType<typeof setTimeout> | undefined;
 
   protected readonly filteredRows = computed(() => {
     const { text, minVol, maxVol, minPrice, minIv, maxIv, minIvIndex, maxIvIndex } = this.applied();
@@ -300,6 +307,15 @@ export class Stocks {
     this.scheduleApply();
   }
 
+  protected async copySymbol(symbol: string): Promise<void> {
+    try {
+      await navigator.clipboard.writeText(symbol);
+      this.showToast('Copied to Clipboard');
+    } catch {
+      this.showToast('Copy failed');
+    }
+  }
+
   protected minDisabled(value: number): boolean {
     const max = this.maxVol();
     return max !== null && value >= max;
@@ -341,6 +357,13 @@ export class Stocks {
       minIvIndex: this.minIvIndex(),
       maxIvIndex: this.maxIvIndex(),
     });
+  }
+
+  private showToast(message: string): void {
+    clearTimeout(this.toastTimer);
+    this.toastId++;
+    this.toasts.set([{ id: this.toastId, message }]);
+    this.toastTimer = setTimeout(() => this.toasts.set([]), 2000);
   }
 
   private cancelPending(): void {

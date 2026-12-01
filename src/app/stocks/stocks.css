@@ -8,6 +8,36 @@
   color: var(--text-muted);
 }
 
+.toast {
+  position: fixed;
+  top: calc(4.5rem + 25px);
+  left: 50%;
+  z-index: 30;
+  transform: translateX(-50%);
+  animation: toast-in 250ms ease-out;
+  padding: 0.5rem 1rem;
+  border: 1px solid #6fcf97;
+  background: var(--bg);
+  color: #6fcf97;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5);
+  pointer-events: none;
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, calc(-4.5rem - 25px));
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+
+.symbol {
+  cursor: pointer;
+}
+
 .filter-toggle {
   display: block;
   padding: 0;
