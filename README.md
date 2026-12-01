@@ -12,7 +12,9 @@ Keep this file current with every change to the site.
 - A large checkmark to the right of the header title opens a WebSocket to `/api/ws/health` on the API. It is green when the server reports `ok`, yellow when it reports anything else, red when the socket is down (retrying every 3 seconds), and grey while first connecting.
 - Dark theme in shades of grey, defined as CSS variables in [src/styles.css](src/styles.css).
 
-Not built yet: pages or UI for the API's `/compute`, `/evaluate` and `/analyze` endpoints, and routing.
+- Evaluate page (`/evaluate`): opened from the Stocks page with the selected rows. A parameter form (target DTE 45, min and max absolute delta 20 to 35 percent, width 10, close DTE 21, risk-free rate 5 percent, drift 8 percent, profit target 50 percent, optional stop loss, 200,000,000 paths) feeds a Run button, disabled while the parameters are invalid or a run is in progress. Run opens one WebSocket to `/api/ws/evaluate` with the whole selection. The API keeps up to five DXLink sessions busy and simulates each symbol as soon as its chain is ready. A failing symbol shows its error and the rest continue. A Status column shows each symbol's progress (Pending, Running, Simulating, then the result). If the socket drops early, unfinished rows are marked as failed. Symbols that cannot be simulated (a symbol error, or no spreads in range) are removed from the table as their results arrive, and a note below the table reports how many weren't able to be processed. Removed symbols are not sent again on later runs during the same page visit, and later runs only send the symbols still in the table. If every symbol is removed, the table shows "All symbols were dropped." and Run is disabled. Each finished row can be expanded to show a table of spreads (short and long strike, short delta, credit, max loss, expected P&L, win rate, average days held). Symbols are sortable by Symbol, Status, and Description, and clicking a symbol copies it. Description sorts by each symbol's best Expected P&L and is the default. The spread column headers sort the same way, and spreads default to highest Expected P&L first. The arrow in the dropdown column header expands or collapses every finished row. Once no symbol is still running, the heading shows how many symbols have a spread with a positive Expected P&L.
+
+Not built yet: pages or UI for the API's `/compute` and `/analyze` endpoints, and routing beyond the two pages.
 
 ## Prerequisites
 
@@ -78,8 +80,9 @@ Configuration lives in files:
 ## Project layout
 
 - [src/app/app.ts](src/app/app.ts), [src/app/app.html](src/app/app.html), [src/app/app.css](src/app/app.css): root component and homepage.
-- [src/app/api.service.ts](src/app/api.service.ts): HTTP client wrapper for the API (health WebSocket and `getStocks()`).
+- [src/app/api.service.ts](src/app/api.service.ts): HTTP client wrapper for the API (health WebSocket, `getStocks()`, and `evaluateStream()` for the batch WebSocket. `evaluateSymbol()` and the `/option-chain` and `/evaluate` routes it uses are deprecated and kept for compatibility).
 - [src/app/stocks/](src/app/stocks/): Stocks page and its tests.
+- [src/app/evaluate/](src/app/evaluate/): Evaluate page and its tests.
 - [src/app/app.config.ts](src/app/app.config.ts): application providers (`HttpClient`).
 - [proxy.conf.json](proxy.conf.json): dev server proxy, referenced from [angular.json](angular.json).
 

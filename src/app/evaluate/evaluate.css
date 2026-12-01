@@ -8,9 +8,127 @@ tbody {
   background: #2b2b2b;
 }
 
-tbody tr:hover {
+tbody tr.symbol-row:hover {
   background: #343434;
   cursor: pointer;
+}
+
+tbody tr.symbol-row.dim {
+  filter: brightness(50%);
+}
+
+.params {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.75rem 1rem;
+  margin-bottom: 1rem;
+}
+
+.heading {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+}
+
+.profitable-count {
+  grid-column: 2;
+  color: #6fcf97;
+}
+
+.params label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  color: var(--text-muted);
+  font-size: 0.85rem;
+}
+
+.params input {
+  width: 6.3rem;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+  padding: 0.3rem 0.4rem;
+}
+
+.params button {
+  margin-left: auto;
+  min-width: 7.2rem;
+  background: none;
+  color: #6fcf97;
+  border: 1px solid #6fcf97;
+  padding: 0.35rem 1rem;
+  cursor: pointer;
+}
+
+.params button:disabled {
+  color: var(--text-muted);
+  border-color: var(--border);
+  cursor: default;
+}
+
+.toggle {
+  width: 1%;
+  text-align: center;
+}
+
+.expander {
+  background: none;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.expander:disabled {
+  color: var(--text-muted);
+  cursor: default;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+}
+
+.status {
+  min-width: 8rem;
+  text-align: center;
+  color: var(--text-muted);
+}
+
+.detail > td {
+  background: var(--bg);
+  white-space: normal;
+}
+
+.spreads {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.spreads caption {
+  text-align: left;
+  color: var(--text-muted);
+  padding-bottom: 0.4rem;
+}
+
+.spreads td,
+.spreads th {
+  text-align: right;
+}
+
+.spreads tbody tr:hover {
+  background: #343434;
+  cursor: pointer;
+}
+
+.note {
+  color: var(--text-muted);
+  margin: 0.25rem 0;
 }
 
 th,
@@ -55,6 +173,21 @@ td {
 
 th.center .sort {
   padding-left: 1em;
+}
+
+th.status {
+  padding-left: 1em;
+  padding-right: 1em;
+}
+
+th.status .sort {
+  position: relative;
+}
+
+th.status .arrow {
+  position: absolute;
+  left: 100%;
+  top: 0;
 }
 
 .toast {

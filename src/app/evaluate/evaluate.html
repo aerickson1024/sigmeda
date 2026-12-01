@@ -1,32 +1,153 @@
 @for (item of toasts(); track item.id) {
   <div class="toast" role="status">{{ item.message }}</div>
 }
-<h2>Evaluate</h2>
+<div class="heading">
+  <h2>Evaluate</h2>
+  @if (evaluated()) {
+    <span class="profitable-count">{{ profitableCount() }} profitable</span>
+  }
+</div>
+<form class="params" (submit)="$event.preventDefault(); run()">
+  <label>Target DTE <input type="number" min="1" step="1" [value]="form().targetDte" (input)="setField('targetDte', $event)" /></label>
+  <label>Min |delta| % <input type="number" min="0" step="1" [value]="form().minDelta" (input)="setField('minDelta', $event)" /></label>
+  <label>Max |delta| % <input type="number" min="0" max="100" step="1" [value]="form().maxDelta" (input)="setField('maxDelta', $event)" /></label>
+  <label>Width <input type="number" min="0" step="any" [value]="form().width" (input)="setField('width', $event)" /></label>
+  <label>Close DTE <input type="number" min="0" step="1" [value]="form().closeDte" (input)="setField('closeDte', $event)" /></label>
+  <label>Risk-free rate % <input type="number" step="any" [value]="form().riskFreeRate" (input)="setField('riskFreeRate', $event)" /></label>
+  <label>Drift % <input type="number" step="any" [value]="form().drift" (input)="setField('drift', $event)" /></label>
+  <label>Profit target % <input type="number" min="0" max="100" step="any" [value]="form().profitTarget" (input)="setField('profitTarget', $event)" /></label>
+  <label>Stop loss (x credit) <input type="number" min="0" step="any" [value]="form().stopLoss ?? ''" (input)="setField('stopLoss', $event)" /></label>
+  <label>Paths <input type="number" min="1000" step="1" [value]="form().paths" (input)="setField('paths', $event)" /></label>
+  <button type="submit" [disabled]="invalid() || running()">{{ running() ? 'Running...' : 'Run' }}</button>
+</form>
 <table>
   <thead>
     <tr>
+      <th class="toggle">
+        <button
+          type="button"
+          class="expander"
+          [disabled]="doneSymbols().length === 0"
+          [attr.aria-expanded]="allExpanded()"
+          [attr.aria-label]="allExpanded() ? 'Collapse all rows' : 'Expand all rows'"
+          (click)="toggleAll()"
+        >{{ allExpanded() ? '\u25BE' : '\u25B8' }}</button>
+      </th>
       <th class="center fit" [attr.aria-sort]="ariaSort('symbol')">
         <button type="button" class="sort" (click)="sortBy('symbol')">
           Symbol<span class="arrow" aria-hidden="true">{{ arrow('symbol') }}</span>
         </button>
       </th>
-      <th class="description" [attr.aria-sort]="ariaSort('description')">
-        <button type="button" class="sort" (click)="sortBy('description')">
-          Description<span class="arrow" aria-hidden="true">{{ arrow('description') }}</span>
+      <th class="description" [attr.aria-sort]="ariaSort('expected_pnl')">
+        <button type="button" class="sort" (click)="sortBy('expected_pnl')">
+          Description<span class="arrow" aria-hidden="true">{{ arrow('expected_pnl') }}</span>
+        </button>
+      </th>
+      <th class="status" [attr.aria-sort]="ariaSort('status')">
+        <button type="button" class="sort" (click)="sortBy('status')">
+          Status<span class="arrow" aria-hidden="true">{{ arrow('status') }}</span>
         </button>
       </th>
     </tr>
   </thead>
   <tbody>
     @for (row of sortedRows(); track row.symbol) {
-      <tr>
+      <tr class="symbol-row" [class.dim]="isUnprofitable(row.symbol)">
+        <td class="toggle">
+          <button
+            type="button"
+            class="expander"
+            [disabled]="result(row.symbol).status !== 'done'"
+            [attr.aria-expanded]="isExpanded(row.symbol)"
+            [attr.aria-controls]="'spreads-' + row.symbol"
+            [attr.aria-label]="'Toggle spreads for ' + row.symbol"
+            (click)="toggle(row.symbol)"
+          >{{ isExpanded(row.symbol) ? '\u25BE' : '\u25B8' }}</button>
+        </td>
         <td class="center fit symbol" title="Click to copy" (click)="copySymbol(row.symbol)">{{ row.symbol }}</td>
         <td class="description" [title]="row.description ?? ''">{{ row.description ?? '-' }}</td>
+        <td class="status">{{ statusText(row.symbol) }}</td>
       </tr>
+      @if (isExpanded(row.symbol)) {
+        <tr class="detail" [id]="'spreads-' + row.symbol">
+          <td colspan="4">
+            @if (result(row.symbol).spreads.length) {
+              <table class="spreads">
+                <caption>Expiration {{ result(row.symbol).expiration }} ({{ result(row.symbol).dte }} DTE)</caption>
+                <thead>
+                  <tr>
+                    <th [attr.aria-sort]="spreadAriaSort('short_strike')">
+                      <button type="button" class="sort" (click)="spreadSortBy('short_strike')">
+                        Short Strike<span class="arrow" aria-hidden="true">{{ spreadArrow('short_strike') }}</span>
+                      </button>
+                    </th>
+                    <th [attr.aria-sort]="spreadAriaSort('long_strike')">
+                      <button type="button" class="sort" (click)="spreadSortBy('long_strike')">
+                        Long Strike<span class="arrow" aria-hidden="true">{{ spreadArrow('long_strike') }}</span>
+                      </button>
+                    </th>
+                    <th [attr.aria-sort]="spreadAriaSort('short_delta')">
+                      <button type="button" class="sort" (click)="spreadSortBy('short_delta')">
+                        Short Delta<span class="arrow" aria-hidden="true">{{ spreadArrow('short_delta') }}</span>
+                      </button>
+                    </th>
+                    <th [attr.aria-sort]="spreadAriaSort('credit')">
+                      <button type="button" class="sort" (click)="spreadSortBy('credit')">
+                        Credit<span class="arrow" aria-hidden="true">{{ spreadArrow('credit') }}</span>
+                      </button>
+                    </th>
+                    <th [attr.aria-sort]="spreadAriaSort('max_loss')">
+                      <button type="button" class="sort" (click)="spreadSortBy('max_loss')">
+                        Max Loss<span class="arrow" aria-hidden="true">{{ spreadArrow('max_loss') }}</span>
+                      </button>
+                    </th>
+                    <th [attr.aria-sort]="spreadAriaSort('expected_pnl')">
+                      <button type="button" class="sort" (click)="spreadSortBy('expected_pnl')">
+                        Expected P&amp;L<span class="arrow" aria-hidden="true">{{ spreadArrow('expected_pnl') }}</span>
+                      </button>
+                    </th>
+                    <th [attr.aria-sort]="spreadAriaSort('win_rate')">
+                      <button type="button" class="sort" (click)="spreadSortBy('win_rate')">
+                        Win Rate<span class="arrow" aria-hidden="true">{{ spreadArrow('win_rate') }}</span>
+                      </button>
+                    </th>
+                    <th [attr.aria-sort]="spreadAriaSort('avg_days_held')">
+                      <button type="button" class="sort" (click)="spreadSortBy('avg_days_held')">
+                        Avg Days Held<span class="arrow" aria-hidden="true">{{ spreadArrow('avg_days_held') }}</span>
+                      </button>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  @for (s of sortedSpreads(row.symbol); track s.short_strike + '-' + s.long_strike) {
+                    <tr>
+                      <td>{{ s.short_strike | number: '1.2-2' }}</td>
+                      <td>{{ s.long_strike | number: '1.2-2' }}</td>
+                      <td>{{ s.short_delta | number: '1.2-2' }}</td>
+                      <td>{{ s.credit | number: '1.2-2' }}</td>
+                      <td>{{ s.max_loss | number: '1.2-2' }}</td>
+                      <td>{{ s.expected_pnl | number: '1.2-2' }}</td>
+                      <td>{{ s.win_rate | percent: '1.1-1' }}</td>
+                      <td>{{ s.avg_days_held | number: '1.1-1' }}</td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            } @else {
+              <p class="note">{{ statusText(row.symbol) }}</p>
+            }
+          </td>
+        </tr>
+      }
     } @empty {
       <tr>
-        <td class="empty" colspan="2">No stocks selected.</td>
+        <td class="empty" colspan="4">{{ droppedCount() ? 'All symbols were dropped.' : 'No stocks selected.' }}</td>
       </tr>
     }
   </tbody>
 </table>
+@if (droppedCount() === 1) {
+  <p class="note">1 symbol wasn't able to be processed</p>
+} @else if (droppedCount() > 1) {
+  <p class="note">{{ droppedCount() }} symbols weren't able to be processed</p>
+}

@@ -1,6 +1,18 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
-import { EMPTY, Observable, catchError, defer, endWith, forkJoin, map, of, repeat, switchMap } from 'rxjs';
+import {
+  EMPTY,
+  Observable,
+  catchError,
+  defer,
+  endWith,
+  forkJoin,
+  map,
+  of,
+  repeat,
+  switchMap,
+  takeWhile,
+} from 'rxjs';
 import { webSocket } from 'rxjs/webSocket';
 
 export type HealthState = 'ok' | 'warn' | 'down';
@@ -53,6 +65,100 @@ interface OptionVolumeItem {
   average_put_volume: number | null;
 }
 
+export interface EvaluateParams {
+  targetDte: number;
+  minDelta: number;
+  maxDelta: number;
+  width: number;
+  closeDte: number;
+  riskFreeRate: number;
+  drift: number;
+  profitTarget: number;
+  stopLoss: number | null;
+  paths: number;
+}
+
+export interface OptionChainStrike {
+  strike: number;
+  mid: number;
+  iv: number;
+  delta: number;
+}
+
+interface OptionChainResponse {
+  symbol: string;
+  expiration: string;
+  dte: number;
+  spot: number;
+  realized_vol: number;
+  strikes: OptionChainStrike[];
+}
+
+export interface Spread {
+  short_strike: number;
+  long_strike: number;
+  short_delta: number;
+  short_iv: number;
+  long_iv: number;
+  credit: number;
+  max_loss: number;
+  expected_pnl: number;
+  pnl_standard_error: number;
+  win_rate: number;
+  pct_closed_at_profit_target: number;
+  pct_closed_at_stop_loss: number | null;
+  pct_closed_at_close_dte: number;
+  avg_days_held: number;
+}
+
+interface EvaluateRequest {
+  symbol: string;
+  option_type: 'put_credit_vertical';
+  width: number;
+  dte: number;
+  close_dte: number;
+  strikes: OptionChainStrike[];
+  spot: number;
+  risk_free_rate: number;
+  dividend_yield: number;
+  realized_vol: number;
+  drift: number;
+  profit_target: number;
+  stop_loss: number | null;
+  paths: number;
+}
+
+interface EvaluateResponse {
+  symbol: string;
+  spreads: Spread[];
+}
+
+export interface EvaluatedSymbol {
+  expiration: string;
+  dte: number;
+  spreads: Spread[];
+}
+
+interface EvaluateBatchRequest {
+  symbols: string[];
+  target_dte: number;
+  min_delta: number;
+  max_delta: number;
+  width: number;
+  close_dte: number;
+  risk_free_rate: number;
+  drift: number;
+  profit_target: number;
+  stop_loss: number | null;
+  paths: number;
+}
+
+export type EvaluateMessage =
+  | { type: 'status'; symbol: string; status: 'loading' | 'simulating' }
+  | { type: 'result'; symbol: string; expiration: string; dte: number; spreads: Spread[] }
+  | { type: 'error'; symbol?: string; detail: string }
+  | { type: 'complete' };
+
 function mergeStocks(
   symbols: SymbolItem[],
   market: MarketDataItem[],
@@ -101,9 +207,84 @@ export class ApiService {
     );
   }
 
+  /**
+   * Deprecated: use evaluateStream, which runs the batch with a fixed DXLink session pool.
+   * Kept for the single-symbol /api/evaluate route.
+   */
+  evaluateSymbol(symbol: string, params: EvaluateParams): Observable<EvaluatedSymbol> {
+    return this.optionChain(symbol, params).pipe(
+      switchMap((chain) => {
+        const base = { expiration: chain.expiration, dte: chain.dte };
+        if (chain.strikes.length === 0) return of<EvaluatedSymbol>({ ...base, spreads: [] });
+        const body: EvaluateRequest = {
+          symbol,
+          option_type: 'put_credit_vertical',
+          width: params.width,
+          dte: chain.dte,
+          close_dte: params.closeDte,
+          strikes: chain.strikes,
+          spot: chain.spot,
+          risk_free_rate: params.riskFreeRate,
+          dividend_yield: 0,
+          realized_vol: chain.realized_vol,
+          drift: params.drift,
+          profit_target: params.profitTarget,
+          stop_loss: params.stopLoss,
+          paths: params.paths,
+        };
+        return this.http
+          .post<EvaluateResponse>('/api/evaluate', body)
+          .pipe(map((res): EvaluatedSymbol => ({ ...base, spreads: res.spreads })));
+      }),
+    );
+  }
+
+  /** Deprecated: used only by evaluateSymbol. Use evaluateStream instead. */
+  private optionChain(symbol: string, params: EvaluateParams): Observable<OptionChainResponse> {
+    return this.http.post<OptionChainResponse>('/api/option-chain', {
+      symbol,
+      target_dte: params.targetDte,
+      min_delta: params.minDelta,
+      max_delta: params.maxDelta,
+      width: params.width,
+      close_dte: params.closeDte,
+    });
+  }
+
+  /**
+   * Streams per-symbol progress and results for a batch. The API keeps five DXLink
+   * sessions busy and simulates each symbol as soon as its chain is ready.
+   * Completes after the `complete` message, or when the socket closes.
+   */
+  evaluateStream(symbols: string[], params: EvaluateParams): Observable<EvaluateMessage> {
+    const request: EvaluateBatchRequest = {
+      symbols,
+      target_dte: params.targetDte,
+      min_delta: params.minDelta,
+      max_delta: params.maxDelta,
+      width: params.width,
+      close_dte: params.closeDte,
+      risk_free_rate: params.riskFreeRate,
+      drift: params.drift,
+      profit_target: params.profitTarget,
+      stop_loss: params.stopLoss,
+      paths: params.paths,
+    };
+    return defer(() => {
+      const socket$ = webSocket<unknown>({
+        url: this.wsUrl('/api/ws/evaluate'),
+        openObserver: { next: () => socket$.next(request) },
+      });
+      return socket$.pipe(
+        map((msg) => msg as EvaluateMessage),
+        takeWhile((msg) => msg.type !== 'complete', true),
+      );
+    });
+  }
+
   healthStream(): Observable<HealthState> {
     return defer(() =>
-      webSocket<HealthMessage>(this.healthUrl()).pipe(
+      webSocket<HealthMessage>(this.wsUrl('/api/ws/health')).pipe(
         map((msg): HealthState => (msg.status === 'ok' ? 'ok' : 'warn')),
         catchError(() => EMPTY),
         endWith<HealthState>('down'),
@@ -111,8 +292,8 @@ export class ApiService {
     ).pipe(repeat({ delay: 3000 }));
   }
 
-  private healthUrl(): string {
+  private wsUrl(path: string): string {
     const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
-    return `${scheme}://${location.host}/api/ws/health`;
+    return `${scheme}://${location.host}${path}`;
   }
 }
