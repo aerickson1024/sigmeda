@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing';
-import { provideRouter } from '@angular/router';
+import { Router, provideRouter } from '@angular/router';
 import { Subject, of } from 'rxjs';
 import { App } from './app';
 import { ApiService, HealthState } from './api.service';
@@ -30,11 +30,21 @@ describe('App', () => {
     expect(compiled.querySelector('header .tagline')?.textContent).toBe('Measure the probability. Rehearse the trade.');
   });
 
-  it('should link to the Stocks page in the nav', async () => {
+  it('should link to the Stocks and Evaluate pages in the nav', async () => {
     const fixture = TestBed.createComponent(App);
     await fixture.whenStable();
-    const link = (fixture.nativeElement as HTMLElement).querySelector('header nav a');
-    expect(link?.textContent).toContain('Stocks');
+    const links = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('header nav a'));
+    expect(links.map((a) => a.textContent?.trim())).toEqual(['Stocks', 'Evaluate']);
+  });
+
+  it('should navigate to the Evaluate page and mark its nav link active', async () => {
+    const fixture = TestBed.createComponent(App);
+    await TestBed.inject(Router).navigateByUrl('/evaluate');
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const links = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('header nav a'));
+    expect(links[1].classList).toContain('active');
+    expect(links[0].classList).not.toContain('active');
   });
 
   it('should show ok when the socket reports ok', async () => {

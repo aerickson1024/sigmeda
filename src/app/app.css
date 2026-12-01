@@ -41,13 +41,30 @@ nav {
 }
 
 nav a {
+  position: relative;
   color: var(--text-muted);
   text-decoration: none;
+}
+
+nav a::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -0.25rem;
+  height: 2px;
+  background: var(--text);
+  transform: scaleX(0);
+  transition: transform 150ms ease-out;
 }
 
 nav a:hover,
 nav a.active {
   color: var(--text);
+}
+
+nav a:hover::after {
+  transform: scaleX(1);
 }
 
 main {

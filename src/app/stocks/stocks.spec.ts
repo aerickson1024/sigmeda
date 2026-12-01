@@ -1,6 +1,7 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { Router } from '@angular/router';
 import { Stocks } from './stocks';
 
 const items = [
@@ -8,6 +9,32 @@ const items = [
   { description: null, symbol: 'AAA', price: null, open: 5, volume: 100, iv_rank: 0.5, liquidity_rank: null },
   { description: 'Alpha Inc', symbol: 'CCC', price: 10, open: 10, volume: 300, iv_rank: 0.1, liquidity_rank: 10 },
 ];
+
+function selectBoxes(fixture: ComponentFixture<Stocks>): HTMLInputElement[] {
+  return Array.from((fixture.nativeElement as HTMLElement).querySelectorAll<HTMLInputElement>('tbody input.select-row'));
+}
+
+function checkedStates(fixture: ComponentFixture<Stocks>): boolean[] {
+  return selectBoxes(fixture).map((box) => box.checked);
+}
+
+function setBox(box: HTMLInputElement, checked: boolean): void {
+  box.checked = checked;
+  box.dispatchEvent(new Event('change'));
+}
+
+function selectRow(fixture: ComponentFixture<Stocks>, index: number, checked: boolean): void {
+  setBox(selectBoxes(fixture)[index], checked);
+  fixture.detectChanges();
+}
+
+function selectAllBox(fixture: ComponentFixture<Stocks>): HTMLInputElement {
+  return (fixture.nativeElement as HTMLElement).querySelector<HTMLInputElement>('thead input.select-all')!;
+}
+
+function evaluateButton(fixture: ComponentFixture<Stocks>): HTMLButtonElement | null {
+  return (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('.evaluate-button');
+}
 
 function clickHeader(fixture: ComponentFixture<Stocks>, index: number): void {
   (fixture.nativeElement as HTMLElement).querySelectorAll<HTMLButtonElement>('thead button')[index].click();
@@ -124,7 +151,6 @@ describe('Stocks', () => {
           iv_rank: 0.4567,
           implied_volatility_index: 0.3333,
           liquidity_rank: 12.3456,
-          streamer_symbol: '$SPY',
           average_call_volume: 12345.67,
           average_put_volume: 9876.54,
         },
@@ -136,29 +162,7 @@ describe('Stocks', () => {
     const cells = Array.from(
       (fixture.nativeElement as HTMLElement).querySelectorAll('tbody tr:first-child td'),
     ).map((td) => td.textContent?.trim());
-    expect(cells).toEqual(['Test Co', 'SPY', '$512.50', '1,234,567', '45.7%', '33.3%', '12.346', '$SPY', '12,346', '9,877']);
-  });
-
-  it('should sort by streamer symbol with missing values last', async () => {
-    const fixture = await loadStocks({
-      items: [
-        { symbol: 'AAA', streamer_symbol: null },
-        { symbol: 'BBB', streamer_symbol: 'ZZZ' },
-        { symbol: 'CCC', streamer_symbol: 'MMM' },
-      ],
-    });
-    clickHeader(fixture, 7);
-    expect(symbolOrder(fixture)).toEqual(['BBB', 'CCC', 'AAA']);
-    clickHeader(fixture, 7);
-    expect(symbolOrder(fixture)).toEqual(['CCC', 'BBB', 'AAA']);
-  });
-
-  it('should left align streamer cells', async () => {
-    const fixture = await loadStocks({ items: [{ symbol: 'AAA', streamer_symbol: 'AAA.X' }] });
-    const cell = (fixture.nativeElement as HTMLElement).querySelector('tbody tr td:nth-child(8)') as HTMLElement;
-    expect(cell.textContent?.trim()).toBe('AAA.X');
-    expect(cell.classList).not.toContain('num');
-    expect(cell.classList).not.toContain('center');
+    expect(cells).toEqual(['', 'SPY', 'Test Co', '$512.50', '1,234,567', '45.7%', '33.3%', '12,346', '9,877']);
   });
 
   it('should show a dash for missing values', async () => {
@@ -166,9 +170,7 @@ describe('Stocks', () => {
     const cells = Array.from(
       (fixture.nativeElement as HTMLElement).querySelectorAll('tbody tr:first-child td'),
     ).map((td) => td.textContent?.trim());
-    expect(cells).toEqual(['-', 'XYZ', '-', '-', '-', '-', '-', '-', '-', '-']);
-    const streamerCell = (fixture.nativeElement as HTMLElement).querySelector('tbody tr td:nth-child(8)');
-    expect(streamerCell?.classList).toContain('center');
+    expect(cells).toEqual(['', 'XYZ', '-', '-', '-', '-', '-', '-', '-']);
   });
 
   it('should show an error message when the request fails', async () => {
@@ -215,7 +217,7 @@ describe('Stocks', () => {
     const cells = Array.from(
       (fixture.nativeElement as HTMLElement).querySelectorAll('tbody tr:first-child td'),
     ).map((td) => td.textContent?.trim());
-    expect(cells).toEqual(['Test Co', 'SPY', '$10.00', '100', '50.0%', '25.0%', '4.000', '-', '-', '-']);
+    expect(cells).toEqual(['', 'SPY', 'Test Co', '$10.00', '100', '50.0%', '25.0%', '-', '-']);
   });
 
   it('should show an error message when market data fails', async () => {
@@ -276,7 +278,7 @@ describe('Stocks', () => {
   it('should right align ADCV and ADPV cells', async () => {
     const fixture = await loadStocks({ items: [{ symbol: 'AAA', average_call_volume: 1, average_put_volume: 2 }] });
     const cells = Array.from(
-      (fixture.nativeElement as HTMLElement).querySelectorAll<HTMLElement>('tbody tr td:nth-child(n+9)'),
+      (fixture.nativeElement as HTMLElement).querySelectorAll<HTMLElement>('tbody tr td:nth-child(n+8)'),
     );
     expect(cells).toHaveLength(2);
     cells.forEach((cell) => expect(cell.classList).toContain('num'));
@@ -290,9 +292,9 @@ describe('Stocks', () => {
         { symbol: 'HIGH', average_call_volume: 500 },
       ],
     });
-    clickHeader(fixture, 8);
+    clickHeader(fixture, 6);
     expect(symbolOrder(fixture)).toEqual(['HIGH', 'LOW', 'NONE']);
-    clickHeader(fixture, 8);
+    clickHeader(fixture, 6);
     expect(symbolOrder(fixture)).toEqual(['LOW', 'HIGH', 'NONE']);
   });
 
@@ -322,44 +324,36 @@ describe('Stocks', () => {
 
   it('should sort text columns alphabetically', async () => {
     const fixture = await loadStocks({ items });
-    clickHeader(fixture, 0);
+    clickHeader(fixture, 1);
     expect(symbolOrder(fixture)).toEqual(['BBB', 'CCC', 'AAA']);
-    clickHeader(fixture, 0);
+    clickHeader(fixture, 1);
     expect(symbolOrder(fixture)).toEqual(['CCC', 'BBB', 'AAA']);
   });
 
   it('should keep missing values last in both directions', async () => {
     const fixture = await loadStocks({ items });
-    clickHeader(fixture, 0);
+    clickHeader(fixture, 1);
     expect(symbolOrder(fixture)).toEqual(['BBB', 'CCC', 'AAA']);
-    clickHeader(fixture, 0);
+    clickHeader(fixture, 1);
     expect(symbolOrder(fixture)).toEqual(['CCC', 'BBB', 'AAA']);
   });
 
   it('should start a newly clicked column at descending', async () => {
     const fixture = await loadStocks({ items });
-    clickHeader(fixture, 0);
-    clickHeader(fixture, 0);
+    clickHeader(fixture, 1);
+    clickHeader(fixture, 1);
     clickHeader(fixture, 3);
     expect(symbolOrder(fixture)).toEqual(['CCC', 'BBB', 'AAA']);
   });
 
   it('should set aria-sort on the active column', async () => {
     const fixture = await loadStocks({ items });
-    const volumeHeader = (fixture.nativeElement as HTMLElement).querySelectorAll('thead th')[3];
+    const volumeHeader = (fixture.nativeElement as HTMLElement).querySelectorAll('thead th')[4];
     expect(volumeHeader.getAttribute('aria-sort')).toBe('none');
     clickHeader(fixture, 3);
     expect(volumeHeader.getAttribute('aria-sort')).toBe('descending');
     clickHeader(fixture, 3);
     expect(volumeHeader.getAttribute('aria-sort')).toBe('ascending');
-  });
-
-  it('should sort by liquidity rank with missing values last', async () => {
-    const fixture = await loadStocks({ items });
-    clickHeader(fixture, 6);
-    expect(symbolOrder(fixture)).toEqual(['CCC', 'BBB', 'AAA']);
-    clickHeader(fixture, 6);
-    expect(symbolOrder(fixture)).toEqual(['BBB', 'CCC', 'AAA']);
   });
 
   it('should sort by IV index with missing values last', async () => {
@@ -394,7 +388,7 @@ describe('Stocks', () => {
       ],
     });
     const cells = Array.from(
-      (fixture.nativeElement as HTMLElement).querySelectorAll<HTMLElement>('tbody tr td:nth-child(3)'),
+      (fixture.nativeElement as HTMLElement).querySelectorAll<HTMLElement>('tbody tr td:nth-child(4)'),
     );
     expect(cells.map((td) => td.querySelector('span:last-child')?.className)).toEqual(['up', 'down', '', '']);
     expect(cells[0].querySelector('span')?.className).toBe('');
@@ -467,6 +461,64 @@ describe('Stocks', () => {
     setField(fixture, '.filter-min-price', '15', 'input');
     toggleFilters(fixture);
     expect(symbolOrder(fixture)).toEqual(['BBB', 'AAA', 'CCC']);
+  });
+
+  it('should show the Evaluate Options button only once a row is checked', async () => {
+    const fixture = await loadStocks({ items });
+    expect(evaluateButton(fixture)).toBeNull();
+    selectRow(fixture, 0, true);
+    expect(evaluateButton(fixture)?.textContent?.trim()).toBe('Evaluate Options');
+  });
+
+  it('should select every visible row from the header checkbox and clear them when unchecked', async () => {
+    const fixture = await loadStocks({ items });
+    setBox(selectAllBox(fixture), true);
+    fixture.detectChanges();
+    expect(checkedStates(fixture)).toEqual([true, true, true]);
+    setBox(selectAllBox(fixture), false);
+    fixture.detectChanges();
+    expect(checkedStates(fixture)).toEqual([false, false, false]);
+    expect(evaluateButton(fixture)).toBeNull();
+  });
+
+  it('should clear every checkbox when a filter changes', async () => {
+    const fixture = await loadStocks({ items });
+    openFilters(fixture);
+    selectRow(fixture, 0, true);
+    setField(fixture, '.filter-text', 'corp', 'input');
+    expect(checkedStates(fixture)).not.toContain(true);
+    expect(evaluateButton(fixture)).toBeNull();
+  });
+
+  it('should clear a checkbox ticked during the debounce window once the filter applies', async () => {
+    const fixture = await loadStocks({ items });
+    openFilters(fixture);
+    typeField(fixture, '.filter-min-price', '15', 'input');
+    selectRow(fixture, 0, true);
+    vi.advanceTimersByTime(500);
+    fixture.detectChanges();
+    expect(checkedStates(fixture)).toEqual([false]);
+  });
+
+  it('should keep checkboxes attached to their rows when sorting', async () => {
+    const fixture = await loadStocks({ items });
+    selectRow(fixture, 0, true);
+    clickHeader(fixture, 0);
+    expect(symbolOrder(fixture)).toEqual(['CCC', 'BBB', 'AAA']);
+    expect(checkedStates(fixture)).toEqual([false, true, false]);
+  });
+
+  it('should publish only the visible selected rows to the Evaluate page', async () => {
+    const fixture = await loadStocks({ items });
+    openFilters(fixture);
+    setField(fixture, '.filter-min-price', '15', 'input');
+    setBox(selectAllBox(fixture), true);
+    fixture.detectChanges();
+    const router = TestBed.inject(Router);
+    const navigate = vi.spyOn(router, 'navigate').mockResolvedValue(true);
+    evaluateButton(fixture)!.click();
+    expect(navigate).toHaveBeenCalledWith(['/evaluate'], { state: { selected: { BBB: expect.objectContaining({ symbol: 'BBB' }) } } });
+    expect(Object.keys(navigate.mock.calls[0][1]!.state!['selected'] as object)).toEqual(['BBB']);
   });
 
   it('should show the filters by default and toggle them with the icon', async () => {

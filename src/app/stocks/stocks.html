@@ -3,6 +3,9 @@
 }
 <div class="header">
   <h2>Stocks</h2>
+  @if (selectedCount() > 0) {
+    <button type="button" class="evaluate-button" (click)="evaluateSelected()">Evaluate Options</button>
+  }
   @if (!view().loading && !view().error) {
     <span class="count">{{ sortedRows().length | number: '1.0-0' }} results</span>
   }
@@ -174,14 +177,23 @@
 <table>
   <thead>
     <tr>
-      <th class="description" [attr.aria-sort]="ariaSort('description')">
-        <button type="button" class="sort" (click)="sortBy('description')">
-          Description<span class="arrow" aria-hidden="true">{{ arrow('description') }}</span>
-        </button>
+      <th class="select fit">
+        <input
+          type="checkbox"
+          class="select-all"
+          aria-label="Select all visible stocks"
+          [checked]="allVisibleSelected()"
+          (change)="toggleAll($event)"
+        />
       </th>
       <th class="center fit" [attr.aria-sort]="ariaSort('symbol')">
         <button type="button" class="sort" (click)="sortBy('symbol')">
           Symbol<span class="arrow" aria-hidden="true">{{ arrow('symbol') }}</span>
+        </button>
+      </th>
+      <th class="description" [attr.aria-sort]="ariaSort('description')">
+        <button type="button" class="sort" (click)="sortBy('description')">
+          Description<span class="arrow" aria-hidden="true">{{ arrow('description') }}</span>
         </button>
       </th>
       <th class="center fit" [attr.aria-sort]="ariaSort('price')">
@@ -204,16 +216,6 @@
           IV Index<span class="arrow" aria-hidden="true">{{ arrow('implied_volatility_index') }}</span>
         </button>
       </th>
-      <th class="center fit" [attr.aria-sort]="ariaSort('liquidity_rank')">
-        <button type="button" class="sort" (click)="sortBy('liquidity_rank')">
-          Liq. Rank<span class="arrow" aria-hidden="true">{{ arrow('liquidity_rank') }}</span>
-        </button>
-      </th>
-      <th class="center fit" [attr.aria-sort]="ariaSort('streamer_symbol')">
-        <button type="button" class="sort" (click)="sortBy('streamer_symbol')">
-          Streamer<span class="arrow" aria-hidden="true">{{ arrow('streamer_symbol') }}</span>
-        </button>
-      </th>
       <th class="center fit" [attr.aria-sort]="ariaSort('average_call_volume')">
         <button type="button" class="sort" (click)="sortBy('average_call_volume')">
           ADCV<span class="arrow" aria-hidden="true">{{ arrow('average_call_volume') }}</span>
@@ -229,29 +231,36 @@
   <tbody>
     @if (view().loading) {
       <tr>
-          <td class="empty" colspan="10">Loading...</td>
+          <td class="empty loading" colspan="9"><span class="loading-text">@for (char of loadingChars; track $index) {<span class="loading-char" [style.--k]="$index">{{ char }}</span>}</span></td>
       </tr>
     } @else if (view().error) {
       <tr>
-          <td class="empty" colspan="10">Could not load stocks.</td>
+          <td class="empty" colspan="9">Could not load stocks.</td>
       </tr>
     } @else {
       @for (row of sortedRows(); track row.symbol) {
         <tr>
-          <td class="description" [title]="row.description ?? ''">{{ row.description ?? '-' }}</td>
+          <td class="select fit">
+            <input
+              type="checkbox"
+              class="select-row"
+              [attr.aria-label]="'Select ' + row.symbol"
+              [checked]="isSelected(row.symbol)"
+              (change)="toggleRow(row, $event)"
+            />
+          </td>
           <td class="center fit symbol" title="Click to copy" (click)="copySymbol(row.symbol)">{{ row.symbol }}</td>
-          <td class="fit" [class.num]="row.price !== null" [class.center]="row.price === null"><span>{{ row.price === null ? '' : '$' }}</span><span [class.up]="priceTrend(row) === 'up'" [class.down]="priceTrend(row) === 'down'">{{ row.price === null ? '-' : (row.price | number: '1.2-2') }}</span></td>
+          <td class="description" [title]="row.description ?? ''">{{ row.description ?? '-' }}</td>
+          <td class="fit" [class.num]="row.price !== null" [class.center]="row.price === null">@if (row.price === null) {-} @else {<div class="price-parts"><span>$</span><span [class.up]="priceTrend(row) === 'up'" [class.down]="priceTrend(row) === 'down'">{{ row.price | number: '1.2-2' }}</span></div>}</td>
           <td class="fit" [class.num]="row.volume !== null" [class.center]="row.volume === null">{{ row.volume === null ? '-' : (row.volume | number: '1.0-0') }}</td>
           <td class="fit" [class.num]="row.iv_rank !== null" [class.center]="row.iv_rank === null">{{ row.iv_rank === null ? '-' : ((row.iv_rank * 100 | number: '1.1-1') + '%') }}</td>
           <td class="fit" [class.num]="row.implied_volatility_index !== null" [class.center]="row.implied_volatility_index === null">{{ row.implied_volatility_index === null ? '-' : ((row.implied_volatility_index * 100 | number: '1.1-1') + '%') }}</td>
-          <td class="fit" [class.num]="row.liquidity_rank !== null" [class.center]="row.liquidity_rank === null">{{ row.liquidity_rank === null ? '-' : (row.liquidity_rank | number: '1.3-3') }}</td>
-          <td class="fit" [class.center]="row.streamer_symbol === null">{{ row.streamer_symbol ?? '-' }}</td>
           <td class="fit" [class.num]="row.average_call_volume !== null" [class.center]="row.average_call_volume === null">{{ row.average_call_volume === null ? '-' : (row.average_call_volume | number: '1.0-0') }}</td>
           <td class="fit" [class.num]="row.average_put_volume !== null" [class.center]="row.average_put_volume === null">{{ row.average_put_volume === null ? '-' : (row.average_put_volume | number: '1.0-0') }}</td>
         </tr>
       } @empty {
         <tr>
-          <td class="empty" colspan="10">No matching stocks.</td>
+          <td class="empty" colspan="9">No matching stocks.</td>
         </tr>
       }
     }

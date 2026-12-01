@@ -1,3 +1,9 @@
+@property --n {
+  syntax: '<number>';
+  inherits: true;
+  initial-value: 0;
+}
+
 :root {
   --bg: #181818;
   --surface: #222222;

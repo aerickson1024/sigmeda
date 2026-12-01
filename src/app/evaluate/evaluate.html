@@ -1,0 +1,32 @@
+@for (item of toasts(); track item.id) {
+  <div class="toast" role="status">{{ item.message }}</div>
+}
+<h2>Evaluate</h2>
+<table>
+  <thead>
+    <tr>
+      <th class="center fit" [attr.aria-sort]="ariaSort('symbol')">
+        <button type="button" class="sort" (click)="sortBy('symbol')">
+          Symbol<span class="arrow" aria-hidden="true">{{ arrow('symbol') }}</span>
+        </button>
+      </th>
+      <th class="description" [attr.aria-sort]="ariaSort('description')">
+        <button type="button" class="sort" (click)="sortBy('description')">
+          Description<span class="arrow" aria-hidden="true">{{ arrow('description') }}</span>
+        </button>
+      </th>
+    </tr>
+  </thead>
+  <tbody>
+    @for (row of sortedRows(); track row.symbol) {
+      <tr>
+        <td class="center fit symbol" title="Click to copy" (click)="copySymbol(row.symbol)">{{ row.symbol }}</td>
+        <td class="description" [title]="row.description ?? ''">{{ row.description ?? '-' }}</td>
+      </tr>
+    } @empty {
+      <tr>
+        <td class="empty" colspan="2">No stocks selected.</td>
+      </tr>
+    }
+  </tbody>
+</table>

@@ -1,11 +1,36 @@
 .header {
-  display: flex;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
   align-items: baseline;
-  justify-content: space-between;
 }
 
 .count {
+  grid-column: 3;
+  justify-self: end;
   color: var(--text-muted);
+}
+
+.evaluate-button {
+  grid-column: 2;
+  padding: 0.35rem 1rem;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.evaluate-button:hover {
+  border-color: var(--text-muted);
+}
+
+.select {
+  text-align: center;
+}
+
+.select input {
+  margin: 0;
+  cursor: pointer;
 }
 
 .toast {
@@ -305,6 +330,42 @@ td {
   color: var(--text-muted);
 }
 
+.empty.loading {
+  text-align: center;
+}
+
+/* --n (registered in styles.css) counts typed letters: 10 steps of 100ms, then a 1s hold. */
+.loading-text {
+  display: inline-block;
+  animation: type 2s steps(10, end) infinite;
+}
+
+/* Untyped letters take no width, so the centered text regrows from the middle. */
+.loading-char {
+  display: inline-block;
+  vertical-align: top;
+  overflow: clip;
+  white-space: pre;
+  max-width: clamp(0em, calc((var(--n) - var(--k)) * 2em), 2em);
+}
+
+@keyframes type {
+  0% {
+    --n: 0;
+  }
+  50%,
+  100% {
+    --n: 10;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .loading-text {
+    animation: none;
+    --n: 10;
+  }
+}
+
 .sort {
   background: none;
   border: 0;
@@ -327,6 +388,11 @@ td {
 
 .num {
   text-align: right;
+}
+
+.price-parts {
+  display: flex;
+  justify-content: space-between;
 }
 
 .center {

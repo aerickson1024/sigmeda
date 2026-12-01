@@ -1,8 +1,11 @@
 import { DecimalPipe } from '@angular/common';
 import { Component, DestroyRef, computed, inject, signal } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
+import { Router } from '@angular/router';
 import { catchError, map, of } from 'rxjs';
 import { ApiService, Stock } from '../api.service';
+
+export type SelectedStocks = Record<string, Stock>;
 
 interface StocksView {
   loading: boolean;
@@ -17,8 +20,6 @@ export type SortKey =
   | 'volume'
   | 'iv_rank'
   | 'implied_volatility_index'
-  | 'liquidity_rank'
-  | 'streamer_symbol'
   | 'average_call_volume'
   | 'average_put_volume';
 
@@ -100,6 +101,7 @@ function optionValue(event: Event): number | null {
 })
 export class Stocks {
   private readonly api = inject(ApiService);
+  private readonly router = inject(Router);
 
   constructor() {
     inject(DestroyRef).onDestroy(() => {
@@ -166,6 +168,19 @@ export class Stocks {
     return [...rows].sort((a, b) => compareRows(a, b, state.key, sign));
   });
 
+  protected readonly selected = signal<SelectedStocks>({});
+  protected readonly loadingChars = [...'Loading...'];
+  protected readonly selectedRows = computed(() => {
+    const selected = this.selected();
+    return this.sortedRows().filter((row) => Object.hasOwn(selected, row.symbol));
+  });
+  protected readonly selectedCount = computed(() => this.selectedRows().length);
+  protected readonly allVisibleSelected = computed(() => {
+    const rows = this.sortedRows();
+    const selected = this.selected();
+    return rows.length > 0 && rows.every((row) => Object.hasOwn(selected, row.symbol));
+  });
+
   protected sortBy(key: SortKey): void {
     this.sortState.update((current) => {
       if (current?.key !== key) return { key, dir: 'desc' };
@@ -184,6 +199,38 @@ export class Stocks {
     if (sort === 'descending') return '\u25BC';
     if (sort === 'ascending') return '\u25B2';
     return '';
+  }
+
+  protected isSelected(symbol: string): boolean {
+    return Object.hasOwn(this.selected(), symbol);
+  }
+
+  protected toggleRow(row: Stock, event: Event): void {
+    const checked = (event.target as HTMLInputElement).checked;
+    this.selected.update((current) => {
+      const next = { ...current };
+      if (checked) next[row.symbol] = row;
+      else delete next[row.symbol];
+      return next;
+    });
+  }
+
+  protected toggleAll(event: Event): void {
+    if (!(event.target as HTMLInputElement).checked) {
+      this.selected.set({});
+      return;
+    }
+    this.selected.update((current) => {
+      const next = { ...current };
+      for (const row of this.sortedRows()) next[row.symbol] = row;
+      return next;
+    });
+  }
+
+  protected evaluateSelected(): void {
+    const selected: SelectedStocks = {};
+    for (const row of this.selectedRows()) selected[row.symbol] = row;
+    void this.router.navigate(['/evaluate'], { state: { selected } });
   }
 
   protected priceTrend(row: Stock): 'up' | 'down' | 'flat' {
@@ -236,7 +283,7 @@ export class Stocks {
     const rounded = Math.round(value * 100) / 100;
     this.minPrice.set(rounded);
     this.minPriceText.set(rounded.toFixed(2));
-    this.scheduleApply();
+    if (rounded !== value) this.scheduleApply();
   }
 
   protected blurOnEnter(event: Event): void {
@@ -345,11 +392,13 @@ export class Stocks {
   }
 
   private scheduleApply(): void {
+    this.selected.set({});
     this.cancelPending();
     this.applyTimer = setTimeout(() => this.applyNow(), FILTER_DEBOUNCE_MS);
   }
 
   private applyNow(): void {
+    this.selected.set({});
     this.applyTimer = undefined;
     this.applied.set({
       text: this.text(),
