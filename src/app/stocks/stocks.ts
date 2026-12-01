@@ -239,6 +239,10 @@ export class Stocks {
     this.scheduleApply();
   }
 
+  protected blurOnEnter(event: Event): void {
+    (event.target as HTMLInputElement).blur();
+  }
+
   protected stepMinPrice(delta: number): void {
     const next = Math.max(0, Math.round(((this.minPrice() ?? 0) + delta) * 100) / 100);
     this.minPrice.set(next);

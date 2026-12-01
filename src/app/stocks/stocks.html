@@ -45,6 +45,7 @@
         aria-label="Filter by symbol or description"
         [value]="text()"
         (input)="onText($event)"
+        (keydown.enter)="blurOnEnter($event)"
         (mousedown)="ctrlClear($event, 'text')"
       />
       <div class="min-price-field">
@@ -61,6 +62,7 @@
           (input)="onMinPrice($event)"
           (mousedown)="ctrlClear($event, 'minPrice')"
           (blur)="onMinPriceBlur()"
+          (keydown.enter)="blurOnEnter($event)"
         />
         <div class="min-price-steps">
           <button type="button" class="min-price-up" aria-label="Increase minimum price" (click)="stepMinPrice(1)">
