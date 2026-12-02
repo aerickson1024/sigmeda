@@ -1,7 +1,7 @@
 import { TestBed } from '@angular/core/testing';
 import { Router, provideRouter } from '@angular/router';
 import { Subject, of } from 'rxjs';
-import { App } from './app';
+import { App, failureLines } from './app';
 import { ApiService, HealthState } from './api.service';
 import { routes } from './app.routes';
 
@@ -16,7 +16,7 @@ describe('App', () => {
         provideRouter(routes),
         {
           provide: ApiService,
-          useValue: { healthStream: () => health.asObservable(), getStocks: () => of([]) },
+          useValue: { healthStream: () => health.asObservable(), getStocks: () => of([]), getTableUpdateLog: () => of([]) },
         },
       ],
     }).compileComponents();
@@ -69,5 +69,35 @@ describe('App', () => {
     await fixture.whenStable();
     const status = (fixture.nativeElement as HTMLElement).querySelector('header .status');
     expect(status?.getAttribute('data-status')).toBe('down');
+  });
+});
+
+describe('failureLines', () => {
+  const row = (table_name: string, success: boolean, message: string | null = null) => ({
+    id: 0,
+    logged_at: '',
+    table_name,
+    success,
+    message,
+  });
+
+  it('formats a single failure', () => {
+    expect(failureLines([row('option_volume_daily', false, "There were multiple 502's")])).toBe(
+      "FAILURE - Update: option_volume_daily | Message: There were multiple 502's",
+    );
+  });
+
+  it('joins failures from different tables with the separator', () => {
+    expect(failureLines([row('a', false, 'x'), row('b', false, 'y')])).toBe(
+      'FAILURE - Update: a | Message: x  ###  FAILURE - Update: b | Message: y',
+    );
+  });
+
+  it('hides a failure when a later row for the same table succeeded', () => {
+    expect(failureLines([row('a', false, 'x'), row('a', true)])).toBe('');
+  });
+
+  it('shows nothing when every row succeeded', () => {
+    expect(failureLines([row('a', true)])).toBe('');
   });
 });

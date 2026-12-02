@@ -65,6 +65,18 @@ interface OptionVolumeItem {
   average_put_volume: number | null;
 }
 
+export interface TableUpdateLogItem {
+  id: number;
+  logged_at: string;
+  table_name: string;
+  success: boolean;
+  message: string | null;
+}
+
+interface TableUpdateLogResponse {
+  items: TableUpdateLogItem[];
+}
+
 export interface EvaluateParams {
   targetDte: number;
   minDelta: number;
@@ -205,6 +217,12 @@ export class ApiService {
     return forkJoin([symbolsAndMarket$, optionVolume$]).pipe(
       map(([{ symbols, market }, optionVolume]) => mergeStocks(symbols, market, optionVolume)),
     );
+  }
+
+  getTableUpdateLog(date: string): Observable<TableUpdateLogItem[]> {
+    return this.http
+      .get<TableUpdateLogResponse>('/api/table-update-log', { params: { date } })
+      .pipe(map((res) => res.items));
   }
 
   /**

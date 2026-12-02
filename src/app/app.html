@@ -1,3 +1,4 @@
+<div class="top">
 <header>
   <div>
     <div class="brand">
@@ -19,6 +20,12 @@
     <a routerLink="/evaluate" routerLinkActive="active">Evaluate</a>
   </nav>
 </header>
+@for (pass of passes(); track pass.id) {
+  <div class="ticker">
+    <span class="ticker-text" (animationend)="onPassEnd()">{{ pass.text }}</span>
+  </div>
+}
+</div>
 <main>
   <router-outlet />
 </main>
