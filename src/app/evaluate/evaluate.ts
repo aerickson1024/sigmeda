@@ -16,6 +16,7 @@ interface EvaluateForm {
   profitTarget: number;
   stopLoss: number | null;
   paths: number;
+  targetApr: number;
 }
 
 const DEFAULT_FORM: EvaluateForm = {
@@ -29,6 +30,7 @@ const DEFAULT_FORM: EvaluateForm = {
   profitTarget: 50,
   stopLoss: null,
   paths: 200_000_000,
+  targetApr: 20,
 };
 
 interface EvaluationResult {
@@ -50,7 +52,10 @@ type SpreadSortKey =
   | 'max_loss'
   | 'expected_pnl'
   | 'win_rate'
-  | 'avg_days_held';
+  | 'avg_days_held'
+  | 'apr'
+  | 'cagr'
+  | 'mvp';
 type AriaSort = 'ascending' | 'descending' | 'none';
 
 interface SortState<K extends string> {
@@ -84,6 +89,31 @@ function compareNullable(
   return sign * ((av as number) - (bv as number));
 }
 
+export interface Annualized {
+  apr: number | null;
+  cagr: number | null;
+}
+
+// Same formulas as analyze() in sigmeda-api/app/analysis.py; capital is width minus credit.
+export function annualize(spread: Spread, width: number): Annualized {
+  const capital = width - spread.credit;
+  if (!(capital > 0) || !(spread.avg_days_held > 0)) return { apr: null, cagr: null };
+  const ror = spread.expected_pnl / capital;
+  const tradesPerYear = 365 / spread.avg_days_held;
+  const cagr = ror <= -1 ? -1 : (1 + ror) ** tradesPerYear - 1;
+  // Number.MAX_VALUE keeps overflowed values sortable; it still displays as HIGH.
+  return { apr: ror * tradesPerYear, cagr: Number.isFinite(cagr) ? cagr : Number.MAX_VALUE };
+}
+
+// Assumes expected P&L shifts one for one with credit (ignores exit scaling).
+export function minViablePrice(spread: Spread, width: number, targetApr: number): number | null {
+  if (!(width > 0) || !(spread.avg_days_held > 0)) return null;
+  const k = (targetApr / 100) * (spread.avg_days_held / 365);
+  const mvp = (k * width + spread.credit - spread.expected_pnl) / (1 + k);
+  if (!Number.isFinite(mvp) || mvp >= width) return null;
+  return Math.max(0, mvp);
+}
+
 @Component({
   selector: 'app-evaluate',
   templateUrl: './evaluate.html',
@@ -111,7 +141,8 @@ export class Evaluate {
       f.drift >= -100 && f.drift <= 500 &&
       f.profitTarget > 0 && f.profitTarget <= 100 &&
       (f.stopLoss === null || f.stopLoss > 0) &&
-      Number.isInteger(f.paths) && f.paths >= 1000 && f.paths <= 2_000_000_000
+      Number.isInteger(f.paths) && f.paths >= 1000 && f.paths <= 2_000_000_000 &&
+      f.targetApr > 0
     );
   });
 
@@ -146,6 +177,8 @@ export class Evaluate {
     return [...this.rows()].sort((a, b) => compareNullable(value(a.symbol), value(b.symbol), sign));
   });
   protected readonly spreadSort = signal<SortState<SpreadSortKey> | null>({ key: 'expected_pnl', dir: 'desc' });
+  protected readonly runWidth = signal(DEFAULT_FORM.width);
+  protected readonly runTargetApr = signal(DEFAULT_FORM.targetApr);
 
   protected readonly toasts = signal<{ id: number; message: string }[]>([]);
   private toastId = 0;
@@ -203,7 +236,47 @@ export class Evaluate {
     const state = this.spreadSort();
     if (!state) return spreads;
     const sign = state.dir === 'asc' ? 1 : -1;
-    return [...spreads].sort((a, b) => compareNullable(a[state.key], b[state.key], sign));
+    return [...spreads].sort((a, b) =>
+      compareNullable(this.spreadValue(a, state.key), this.spreadValue(b, state.key), sign),
+    );
+  }
+
+  protected annual(spread: Spread): Annualized {
+    return annualize(spread, this.runWidth());
+  }
+
+  protected annualText(value: number | null): string {
+    if (value === null) return '-';
+    if (value > 9.99) return 'HIGH';
+    if (value < -1) return 'BROKE';
+    return `${(value * 100).toFixed(1)}%`;
+  }
+
+  protected annualClass(value: number | null): string {
+    if (value === null) return '';
+    if (value > 9.99) return 'high';
+    if (value < -1) return 'broke';
+    return '';
+  }
+
+  protected minViable(spread: Spread): number | null {
+    return minViablePrice(spread, this.runWidth(), this.runTargetApr());
+  }
+
+  protected mvpText(spread: Spread): string {
+    const value = this.minViable(spread);
+    return value === null ? '-' : value.toFixed(2);
+  }
+
+  protected mvpClass(spread: Spread): string {
+    const value = this.minViable(spread);
+    return value !== null && spread.credit < value ? 'below' : '';
+  }
+
+  private spreadValue(spread: Spread, key: SpreadSortKey): number | null {
+    if (key === 'mvp') return this.minViable(spread);
+    if (key === 'apr' || key === 'cagr') return annualize(spread, this.runWidth())[key];
+    return spread[key];
   }
 
   private spreadCount(symbol: string): number | null {
@@ -225,6 +298,13 @@ export class Evaluate {
     const raw = (event.target as HTMLInputElement).value;
     const value = raw === '' ? null : Number(raw);
     this.form.update((f) => ({ ...f, [key]: key === 'stopLoss' ? value : (value ?? 0) }));
+  }
+
+  protected stepField(key: keyof EvaluateForm, delta: number): void {
+    this.form.update((f) => {
+      const next = Math.max(0, Math.round(((f[key] ?? 0) + delta) * 1e6) / 1e6);
+      return { ...f, [key]: next };
+    });
   }
 
   protected result(symbol: string): EvaluationResult {
@@ -285,6 +365,8 @@ export class Evaluate {
       ),
     );
     this.expanded.set({});
+    this.runWidth.set(this.form().width);
+    this.runTargetApr.set(this.form().targetApr);
     this.runSub = this.api.evaluateStream(symbols, this.apiParams()).subscribe({
       next: (msg) => this.handle(msg),
       error: () => this.failUnfinished('Connection failed'),

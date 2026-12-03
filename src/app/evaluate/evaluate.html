@@ -8,16 +8,17 @@
   }
 </div>
 <form class="params" (submit)="$event.preventDefault(); run()">
-  <label>Target DTE <input type="number" min="1" step="1" [value]="form().targetDte" (input)="setField('targetDte', $event)" /></label>
-  <label>Min |delta| % <input type="number" min="0" step="1" [value]="form().minDelta" (input)="setField('minDelta', $event)" /></label>
-  <label>Max |delta| % <input type="number" min="0" max="100" step="1" [value]="form().maxDelta" (input)="setField('maxDelta', $event)" /></label>
-  <label>Width <input type="number" min="0" step="any" [value]="form().width" (input)="setField('width', $event)" /></label>
-  <label>Close DTE <input type="number" min="0" step="1" [value]="form().closeDte" (input)="setField('closeDte', $event)" /></label>
-  <label>Risk-free rate % <input type="number" step="any" [value]="form().riskFreeRate" (input)="setField('riskFreeRate', $event)" /></label>
-  <label>Drift % <input type="number" step="any" [value]="form().drift" (input)="setField('drift', $event)" /></label>
-  <label>Profit target % <input type="number" min="0" max="100" step="any" [value]="form().profitTarget" (input)="setField('profitTarget', $event)" /></label>
-  <label>Stop loss (x credit) <input type="number" min="0" step="any" [value]="form().stopLoss ?? ''" (input)="setField('stopLoss', $event)" /></label>
-  <label>Paths <input type="number" min="1000" step="1" [value]="form().paths" (input)="setField('paths', $event)" /></label>
+  <label>DTE <span class="num-field"><input type="number" min="1" step="1" [value]="form().targetDte" (input)="setField('targetDte', $event)" /><span class="num-steps"><button type="button" aria-label="Increase Target DTE" (click)="stepField('targetDte', 1)">&#9650;</button><button type="button" aria-label="Decrease Target DTE" (click)="stepField('targetDte', -1)">&#9660;</button></span></span></label>
+  <label>Min Δ <span class="num-field"><input type="number" min="0" step="1" [value]="form().minDelta" (input)="setField('minDelta', $event)" /><span class="num-steps"><button type="button" aria-label="Increase Min delta" (click)="stepField('minDelta', 1)">&#9650;</button><button type="button" aria-label="Decrease Min delta" (click)="stepField('minDelta', -1)">&#9660;</button></span></span></label>
+  <label>Max Δ <span class="num-field"><input type="number" min="0" max="100" step="1" [value]="form().maxDelta" (input)="setField('maxDelta', $event)" /><span class="num-steps"><button type="button" aria-label="Increase Max delta" (click)="stepField('maxDelta', 1)">&#9650;</button><button type="button" aria-label="Decrease Max delta" (click)="stepField('maxDelta', -1)">&#9660;</button></span></span></label>
+  <label>Width <span class="num-field"><input type="number" min="0" step="any" [value]="form().width" (input)="setField('width', $event)" /><span class="num-steps"><button type="button" aria-label="Increase Width" (click)="stepField('width', 1)">&#9650;</button><button type="button" aria-label="Decrease Width" (click)="stepField('width', -1)">&#9660;</button></span></span></label>
+  <label>Close <span class="num-field"><input type="number" min="0" step="1" [value]="form().closeDte" (input)="setField('closeDte', $event)" /><span class="num-steps"><button type="button" aria-label="Increase Close DTE" (click)="stepField('closeDte', 1)">&#9650;</button><button type="button" aria-label="Decrease Close DTE" (click)="stepField('closeDte', -1)">&#9660;</button></span></span></label>
+  <label>Rate <span class="num-field"><input type="number" step="any" [value]="form().riskFreeRate" (input)="setField('riskFreeRate', $event)" /><span class="num-steps"><button type="button" aria-label="Increase Risk-free rate" (click)="stepField('riskFreeRate', 0.1)">&#9650;</button><button type="button" aria-label="Decrease Risk-free rate" (click)="stepField('riskFreeRate', -0.1)">&#9660;</button></span></span></label>
+  <label>Drift <span class="num-field"><input type="number" step="any" [value]="form().drift" (input)="setField('drift', $event)" /><span class="num-steps"><button type="button" aria-label="Increase Drift" (click)="stepField('drift', 0.1)">&#9650;</button><button type="button" aria-label="Decrease Drift" (click)="stepField('drift', -0.1)">&#9660;</button></span></span></label>
+  <label>Profit <span class="num-field"><input type="number" min="0" max="100" step="any" [value]="form().profitTarget" (input)="setField('profitTarget', $event)" /><span class="num-steps"><button type="button" aria-label="Increase Profit target" (click)="stepField('profitTarget', 1)">&#9650;</button><button type="button" aria-label="Decrease Profit target" (click)="stepField('profitTarget', -1)">&#9660;</button></span></span></label>
+  <label>Stop <span class="num-field"><input type="number" min="0" step="any" [value]="form().stopLoss ?? ''" (input)="setField('stopLoss', $event)" /><span class="num-steps"><button type="button" aria-label="Increase Stop loss" (click)="stepField('stopLoss', 0.1)">&#9650;</button><button type="button" aria-label="Decrease Stop loss" (click)="stepField('stopLoss', -0.1)">&#9660;</button></span></span></label>
+  <label>Paths <span class="num-field"><input class="paths" type="number" min="1000" step="1" [value]="form().paths" (input)="setField('paths', $event)" /><span class="num-steps"><button type="button" aria-label="Increase Paths" (click)="stepField('paths', 1000000)">&#9650;</button><button type="button" aria-label="Decrease Paths" (click)="stepField('paths', -1000000)">&#9660;</button></span></span></label>
+  <label>APR <span class="num-field"><input type="number" min="0" step="any" [value]="form().targetApr" (input)="setField('targetApr', $event)" /><span class="num-steps"><button type="button" aria-label="Increase Target APR" (click)="stepField('targetApr', 0.1)">&#9650;</button><button type="button" aria-label="Decrease Target APR" (click)="stepField('targetApr', -0.1)">&#9660;</button></span></span></label>
   <button type="submit" [disabled]="invalid() || running()">{{ running() ? 'Running...' : 'Run' }}</button>
 </form>
 <table>
@@ -116,6 +117,21 @@
                         Avg Days Held<span class="arrow" aria-hidden="true">{{ spreadArrow('avg_days_held') }}</span>
                       </button>
                     </th>
+                    <th [attr.aria-sort]="spreadAriaSort('apr')">
+                      <button type="button" class="sort" (click)="spreadSortBy('apr')">
+                        APR<span class="arrow" aria-hidden="true">{{ spreadArrow('apr') }}</span>
+                      </button>
+                    </th>
+                    <th [attr.aria-sort]="spreadAriaSort('cagr')">
+                      <button type="button" class="sort" (click)="spreadSortBy('cagr')">
+                        CAGR<span class="arrow" aria-hidden="true">{{ spreadArrow('cagr') }}</span>
+                      </button>
+                    </th>
+                    <th [attr.aria-sort]="spreadAriaSort('mvp')">
+                      <button type="button" class="sort" (click)="spreadSortBy('mvp')">
+                        MVP<span class="arrow" aria-hidden="true">{{ spreadArrow('mvp') }}</span>
+                      </button>
+                    </th>
                   </tr>
                 </thead>
                 <tbody>
@@ -129,6 +145,9 @@
                       <td>{{ s.expected_pnl | number: '1.2-2' }}</td>
                       <td>{{ s.win_rate | percent: '1.1-1' }}</td>
                       <td>{{ s.avg_days_held | number: '1.1-1' }}</td>
+                      <td [class]="annualClass(annual(s).apr)">{{ annualText(annual(s).apr) }}</td>
+                      <td [class]="annualClass(annual(s).cagr)">{{ annualText(annual(s).cagr) }}</td>
+                      <td [class]="mvpClass(s)">{{ mvpText(s) }}</td>
                     </tr>
                   }
                 </tbody>

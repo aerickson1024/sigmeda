@@ -3,7 +3,7 @@ import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { Subject } from 'rxjs';
 import { ApiService, EvaluateMessage, EvaluateParams } from '../api.service';
-import { Evaluate } from './evaluate';
+import { Evaluate, annualize, minViablePrice } from './evaluate';
 
 const spread = {
   short_strike: 95,
@@ -203,7 +203,7 @@ describe('Evaluate', () => {
     const cells = Array.from(fixture.nativeElement.querySelectorAll('table.spreads tbody td'), (td) =>
       (td as HTMLElement).textContent?.trim(),
     );
-    expect(cells).toEqual(['95.00', '85.00', '-0.30', '1.50', '8.50', '0.40', '62.0%', '12.3']);
+    expect(cells).toEqual(['95.00', '85.00', '-0.30', '1.50', '8.50', '0.40', '62.0%', '12.3', '139.2%', '289.7%', '1.16']);
   });
 
   it('should keep unfinished symbols when the socket closes early', async () => {
@@ -545,5 +545,172 @@ describe('Evaluate', () => {
     fixture.detectChanges();
     const button = fixture.nativeElement.querySelector('button[type=submit]') as HTMLButtonElement;
     expect(button.disabled).toBe(true);
+  });
+
+  it('should compute APR and CAGR from expected P&L over width minus credit', () => {
+    const result = annualize(spread, 10);
+    const ror = 0.4 / 8.5;
+    const tradesPerYear = 365 / 12.34;
+    expect(result.apr).toBeCloseTo(ror * tradesPerYear, 10);
+    expect(result.cagr).toBeCloseTo((1 + ror) ** tradesPerYear - 1, 10);
+  });
+
+  it('should show HIGH above 999% and BROKE below -100%', async () => {
+    const stream = fakeStream();
+    TestBed.overrideProvider(ApiService, { useValue: stream.service });
+    const fixture = await setup({ AAA: { symbol: 'AAA' } });
+    submit(fixture);
+    stream.messages.next({
+      type: 'result',
+      symbol: 'AAA',
+      expiration: '2026-12-18',
+      dte: 45,
+      spreads: [
+        { ...spread, short_strike: 91, expected_pnl: -10 },
+        { ...spread, short_strike: 93, avg_days_held: 0.5 },
+      ],
+    });
+    fixture.detectChanges();
+    click(fixture, (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('button.expander')!);
+
+    const rows = Array.from(subTable(fixture).tBodies[0].rows);
+    const byStrike = (strike: string) => rows.find((r) => r.cells[0].textContent?.trim() === strike)!;
+    expect(byStrike('91.00').cells[8].textContent?.trim()).toBe('BROKE');
+    expect(byStrike('91.00').cells[8].classList.contains('broke')).toBe(true);
+    expect(byStrike('91.00').cells[9].textContent?.trim()).toBe('-100.0%');
+    expect(byStrike('93.00').cells[8].textContent?.trim()).toBe('HIGH');
+    expect(byStrike('93.00').cells[8].classList.contains('high')).toBe(true);
+  });
+
+  it('should sort the spreads sub-table by APR', async () => {
+    const stream = fakeStream();
+    TestBed.overrideProvider(ApiService, { useValue: stream.service });
+    const fixture = await setup({ AAA: { symbol: 'AAA' } });
+    submit(fixture);
+    stream.messages.next({
+      type: 'result',
+      symbol: 'AAA',
+      expiration: '2026-12-18',
+      dte: 45,
+      spreads: spreadsWithPnl([
+        [91, 0.2],
+        [93, 0.9],
+        [90, 0.5],
+      ]),
+    });
+    fixture.detectChanges();
+    click(fixture, (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('button.expander')!);
+
+    click(fixture, header(subTable(fixture), 'APR'));
+    expect(shortStrikes(subTable(fixture))).toEqual(['93.00', '90.00', '91.00']);
+    expect(ariaOf(header(subTable(fixture), 'APR'))).toBe('descending');
+
+    click(fixture, header(subTable(fixture), 'APR'));
+    expect(shortStrikes(subTable(fixture))).toEqual(['91.00', '90.00', '93.00']);
+    expect(ariaOf(header(subTable(fixture), 'APR'))).toBe('ascending');
+  });
+
+  it('should keep APR values from the width used when the run started', async () => {
+    const stream = fakeStream();
+    TestBed.overrideProvider(ApiService, { useValue: stream.service });
+    const fixture = await setup({ AAA: { symbol: 'AAA' } });
+    submit(fixture);
+    stream.messages.next({ type: 'result', symbol: 'AAA', expiration: '2026-12-18', dte: 45, spreads: [spread] });
+    fixture.detectChanges();
+    click(fixture, (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('button.expander')!);
+    const expected = `${((0.4 / 8.5) * (365 / 12.34) * 100).toFixed(1)}%`;
+    expect(shortStrikes(subTable(fixture))).toEqual(['95.00']);
+    expect(subTable(fixture).tBodies[0].rows[0].cells[8].textContent?.trim()).toBe(expected);
+
+    const width = fixture.nativeElement.querySelectorAll('form input')[3] as HTMLInputElement;
+    width.value = '20';
+    width.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+    expect(subTable(fixture).tBodies[0].rows[0].cells[8].textContent?.trim()).toBe(expected);
+  });
+
+  it('should make a row reach the target APR at its minimum viable price', () => {
+    const mvp = minViablePrice(spread, 10, 20)!;
+    const shifted = { ...spread, credit: mvp, expected_pnl: spread.expected_pnl + mvp - spread.credit };
+    expect(annualize(shifted, 10).apr).toBeCloseTo(0.2, 10);
+  });
+
+  it('should return null for MVP when the target cannot be reached and clamp at zero', () => {
+    expect(minViablePrice({ ...spread, avg_days_held: 0 }, 10, 20)).toBeNull();
+    expect(minViablePrice({ ...spread, expected_pnl: -10 }, 10, 20)).toBeNull();
+    expect(minViablePrice({ ...spread, expected_pnl: 5 }, 10, 20)).toBe(0);
+  });
+
+  it('should highlight MVP cells whose credit is below the minimum', async () => {
+    const stream = fakeStream();
+    TestBed.overrideProvider(ApiService, { useValue: stream.service });
+    const fixture = await setup({ AAA: { symbol: 'AAA' } });
+    submit(fixture);
+    stream.messages.next({
+      type: 'result',
+      symbol: 'AAA',
+      expiration: '2026-12-18',
+      dte: 45,
+      spreads: [{ ...spread, short_strike: 91, expected_pnl: 0 }, spread],
+    });
+    fixture.detectChanges();
+    click(fixture, (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('button.expander')!);
+
+    const rows = Array.from(subTable(fixture).tBodies[0].rows);
+    const byStrike = (strike: string) => rows.find((r) => r.cells[0].textContent?.trim() === strike)!;
+    expect(byStrike('91.00').cells[10].classList.contains('below')).toBe(true);
+    expect(byStrike('95.00').cells[10].classList.contains('below')).toBe(false);
+  });
+
+  it('should sort the spreads sub-table by MVP', async () => {
+    const stream = fakeStream();
+    TestBed.overrideProvider(ApiService, { useValue: stream.service });
+    const fixture = await setup({ AAA: { symbol: 'AAA' } });
+    submit(fixture);
+    stream.messages.next({
+      type: 'result',
+      symbol: 'AAA',
+      expiration: '2026-12-18',
+      dte: 45,
+      spreads: spreadsWithPnl([
+        [91, 0.2],
+        [93, 0.9],
+        [90, 0.5],
+      ]),
+    });
+    fixture.detectChanges();
+    click(fixture, (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('button.expander')!);
+
+    click(fixture, header(subTable(fixture), 'MVP'));
+    expect(shortStrikes(subTable(fixture))).toEqual(['91.00', '90.00', '93.00']);
+    expect(ariaOf(header(subTable(fixture), 'MVP'))).toBe('descending');
+
+    click(fixture, header(subTable(fixture), 'MVP'));
+    expect(shortStrikes(subTable(fixture))).toEqual(['93.00', '90.00', '91.00']);
+    expect(ariaOf(header(subTable(fixture), 'MVP'))).toBe('ascending');
+  });
+
+  it('should use the target APR from the time of the run', async () => {
+    const stream = fakeStream();
+    TestBed.overrideProvider(ApiService, { useValue: stream.service });
+    const fixture = await setup({ AAA: { symbol: 'AAA' } });
+    submit(fixture);
+    stream.messages.next({ type: 'result', symbol: 'AAA', expiration: '2026-12-18', dte: 45, spreads: [spread] });
+    fixture.detectChanges();
+    click(fixture, (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('button.expander')!);
+    const mvpCell = () => subTable(fixture).tBodies[0].rows[0].cells[10].textContent?.trim();
+    expect(mvpCell()).toBe('1.16');
+
+    const target = fixture.nativeElement.querySelectorAll('form input')[10] as HTMLInputElement;
+    target.value = '50';
+    target.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+    expect(mvpCell()).toBe('1.16');
+
+    submit(fixture);
+    stream.messages.next({ type: 'result', symbol: 'AAA', expiration: '2026-12-18', dte: 45, spreads: [spread] });
+    fixture.detectChanges();
+    click(fixture, (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('button.expander')!);
+    expect(mvpCell()).toBe('1.25');
   });
 });

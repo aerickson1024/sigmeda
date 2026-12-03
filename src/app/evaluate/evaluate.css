@@ -45,14 +45,59 @@ tbody tr.symbol-row.dim {
 }
 
 .params input {
-  width: 6.3rem;
-  background: var(--bg);
-  color: var(--text);
+  width: 2.467584rem;
+  padding: 0.35rem 0.5rem;
   border: 1px solid var(--border);
-  padding: 0.3rem 0.4rem;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  text-align: right;
+  appearance: textfield;
 }
 
-.params button {
+.params input:focus {
+  position: relative;
+  z-index: 1;
+}
+
+.params input::-webkit-inner-spin-button,
+.params input::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.params input.paths {
+  width: 6.3rem;
+}
+
+.num-field {
+  display: flex;
+}
+
+.num-field input {
+  border-right: 0;
+}
+
+.num-steps {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-left: 0;
+  background: var(--surface);
+}
+
+.num-steps button {
+  flex: 1;
+  padding: 0 0.4rem;
+  border: 0;
+  background: none;
+  color: var(--text-muted);
+  font-size: 0.55rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.params button[type='submit'] {
   margin-left: auto;
   min-width: 7.2rem;
   background: none;
@@ -62,7 +107,7 @@ tbody tr.symbol-row.dim {
   cursor: pointer;
 }
 
-.params button:disabled {
+.params button[type='submit']:disabled {
   color: var(--text-muted);
   border-color: var(--border);
   cursor: default;
@@ -119,6 +164,18 @@ tbody tr.symbol-row.dim {
 .spreads td,
 .spreads th {
   text-align: right;
+}
+
+.spreads td.high {
+  color: #f2c94c;
+}
+
+.spreads td.broke {
+  color: #e2321d;
+}
+
+.spreads td.below {
+  color: #e2321d;
 }
 
 .spreads tbody tr:hover {
