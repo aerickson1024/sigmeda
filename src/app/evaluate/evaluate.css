@@ -17,6 +17,10 @@ tbody tr.symbol-row.dim {
   filter: brightness(50%);
 }
 
+.spreads tbody tr.dim {
+  filter: brightness(50%);
+}
+
 .params {
   display: flex;
   flex-wrap: wrap;

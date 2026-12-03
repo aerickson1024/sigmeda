@@ -275,7 +275,7 @@ describe('Evaluate', () => {
     expect(ariaOf(header(mainTable(fixture), 'Status'))).toBe('none');
   });
 
-  it('should sort by best Expected P&L, defaulting to descending', async () => {
+  it('should sort by best APR, defaulting to descending', async () => {
     const stream = fakeStream();
     TestBed.overrideProvider(ApiService, { useValue: stream.service });
     const fixture = await setup({ CCC: { symbol: 'CCC' }, AAA: { symbol: 'AAA' }, BBB: { symbol: 'BBB' } });
@@ -311,7 +311,7 @@ describe('Evaluate', () => {
     expect(ariaOf(header(mainTable(fixture), 'Description'))).toBe('none');
   });
 
-  it('should reorder live as a symbol finishes with a higher Expected P&L', async () => {
+  it('should reorder live as a symbol finishes with a higher APR', async () => {
     const stream = fakeStream();
     TestBed.overrideProvider(ApiService, { useValue: stream.service });
     const fixture = await setup({ AAA: { symbol: 'AAA' }, CCC: { symbol: 'CCC' } });
@@ -369,6 +369,43 @@ describe('Evaluate', () => {
     expect(dimmed).toEqual(['BBB']);
   });
 
+  it('should rank a symbol by its best APR rather than best Expected P&L', async () => {
+    const stream = fakeStream();
+    TestBed.overrideProvider(ApiService, { useValue: stream.service });
+    const fixture = await setup({ AAA: { symbol: 'AAA' }, BBB: { symbol: 'BBB' }, CCC: { symbol: 'CCC' } });
+    submit(fixture);
+    stream.messages.next({ type: 'result', symbol: 'AAA', expiration: '2026-12-18', dte: 45, spreads: [{ ...spread, expected_pnl: 0.9, avg_days_held: 40 }] });
+    stream.messages.next({ type: 'result', symbol: 'BBB', expiration: '2026-12-18', dte: 45, spreads: [{ ...spread, expected_pnl: 0.2, avg_days_held: 2 }] });
+    fixture.detectChanges();
+    expect(symbolOrder(fixture)).toEqual(['BBB', 'AAA', 'CCC']);
+  });
+
+  it('should sort a symbol with no computable APR last', async () => {
+    const stream = fakeStream();
+    TestBed.overrideProvider(ApiService, { useValue: stream.service });
+    const fixture = await setup({ AAA: { symbol: 'AAA' }, BBB: { symbol: 'BBB' } });
+    submit(fixture);
+    stream.messages.next({ type: 'result', symbol: 'AAA', expiration: '2026-12-18', dte: 45, spreads: [{ ...spread, avg_days_held: 0 }] });
+    stream.messages.next({ type: 'result', symbol: 'BBB', expiration: '2026-12-18', dte: 45, spreads: [spread] });
+    fixture.detectChanges();
+    expect(symbolOrder(fixture)).toEqual(['BBB', 'AAA']);
+  });
+
+  it('should dim spread rows with no positive Expected P&L inside the expiration table', async () => {
+    const stream = fakeStream();
+    TestBed.overrideProvider(ApiService, { useValue: stream.service });
+    const fixture = await setup({ AAA: { symbol: 'AAA' } });
+    submit(fixture);
+    stream.messages.next({ type: 'result', symbol: 'AAA', expiration: '2026-12-18', dte: 45, spreads: spreadsWithPnl([[91, 0.2], [93, -0.1], [90, 0]]) });
+    fixture.detectChanges();
+    click(fixture, (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('button.expander')!);
+
+    const dimmed = Array.from(subTable(fixture).querySelectorAll('tbody tr'))
+      .filter((tr) => tr.classList.contains('dim'))
+      .map((tr) => tr.querySelector('td')?.textContent?.trim());
+    expect(dimmed).toEqual(['90.00', '93.00']);
+  });
+
   it('should sort the spreads sub-table and share the sort across expanded symbols', async () => {
     const stream = fakeStream();
     TestBed.overrideProvider(ApiService, { useValue: stream.service });
@@ -409,7 +446,7 @@ describe('Evaluate', () => {
     ]);
   });
 
-  it('should default the spreads sub-table to Expected P&L descending', async () => {
+  it('should default the spreads sub-table to APR descending', async () => {
     const stream = fakeStream();
     TestBed.overrideProvider(ApiService, { useValue: stream.service });
     const fixture = await setup({ AAA: { symbol: 'AAA' } });
@@ -429,10 +466,10 @@ describe('Evaluate', () => {
     click(fixture, (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('button.expander')!);
 
     expect(shortStrikes(subTable(fixture))).toEqual(['93.00', '90.00', '91.00']);
-    expect(ariaOf(header(subTable(fixture), 'Expected P&L'))).toBe('descending');
+    expect(ariaOf(header(subTable(fixture), 'APR'))).toBe('descending');
   });
 
-  it('should cycle Expected P&L through ascending, off, and descending', async () => {
+  it('should cycle APR through ascending, off, and descending', async () => {
     const stream = fakeStream();
     TestBed.overrideProvider(ApiService, { useValue: stream.service });
     const fixture = await setup({ AAA: { symbol: 'AAA' } });
@@ -451,17 +488,17 @@ describe('Evaluate', () => {
     fixture.detectChanges();
     click(fixture, (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('button.expander')!);
 
-    click(fixture, header(subTable(fixture), 'Expected P&L'));
+    click(fixture, header(subTable(fixture), 'APR'));
     expect(shortStrikes(subTable(fixture))).toEqual(['91.00', '90.00', '93.00']);
-    expect(ariaOf(header(subTable(fixture), 'Expected P&L'))).toBe('ascending');
+    expect(ariaOf(header(subTable(fixture), 'APR'))).toBe('ascending');
 
-    click(fixture, header(subTable(fixture), 'Expected P&L'));
+    click(fixture, header(subTable(fixture), 'APR'));
     expect(shortStrikes(subTable(fixture))).toEqual(['91.00', '93.00', '90.00']);
-    expect(ariaOf(header(subTable(fixture), 'Expected P&L'))).toBe('none');
+    expect(ariaOf(header(subTable(fixture), 'APR'))).toBe('none');
 
-    click(fixture, header(subTable(fixture), 'Expected P&L'));
+    click(fixture, header(subTable(fixture), 'APR'));
     expect(shortStrikes(subTable(fixture))).toEqual(['93.00', '90.00', '91.00']);
-    expect(ariaOf(header(subTable(fixture), 'Expected P&L'))).toBe('descending');
+    expect(ariaOf(header(subTable(fixture), 'APR'))).toBe('descending');
   });
 
   it('should replace the default spreads sort when another header is clicked', async () => {
@@ -485,7 +522,7 @@ describe('Evaluate', () => {
 
     click(fixture, header(subTable(fixture), 'Short Strike'));
     expect(shortStrikes(subTable(fixture))).toEqual(['93.00', '91.00', '90.00']);
-    expect(ariaOf(header(subTable(fixture), 'Expected P&L'))).toBe('none');
+    expect(ariaOf(header(subTable(fixture), 'APR'))).toBe('none');
   });
 
   it('should expand and collapse every finished row from the header toggle', async () => {
@@ -602,12 +639,12 @@ describe('Evaluate', () => {
     click(fixture, (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('button.expander')!);
 
     click(fixture, header(subTable(fixture), 'APR'));
-    expect(shortStrikes(subTable(fixture))).toEqual(['93.00', '90.00', '91.00']);
-    expect(ariaOf(header(subTable(fixture), 'APR'))).toBe('descending');
-
-    click(fixture, header(subTable(fixture), 'APR'));
     expect(shortStrikes(subTable(fixture))).toEqual(['91.00', '90.00', '93.00']);
     expect(ariaOf(header(subTable(fixture), 'APR'))).toBe('ascending');
+
+    click(fixture, header(subTable(fixture), 'APR'));
+    expect(shortStrikes(subTable(fixture))).toEqual(['91.00', '93.00', '90.00']);
+    expect(ariaOf(header(subTable(fixture), 'APR'))).toBe('none');
   });
 
   it('should keep APR values from the width used when the run started', async () => {

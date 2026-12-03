@@ -39,9 +39,9 @@
           Symbol<span class="arrow" aria-hidden="true">{{ arrow('symbol') }}</span>
         </button>
       </th>
-      <th class="description" [attr.aria-sort]="ariaSort('expected_pnl')">
-        <button type="button" class="sort" (click)="sortBy('expected_pnl')">
-          Description<span class="arrow" aria-hidden="true">{{ arrow('expected_pnl') }}</span>
+      <th class="description" [attr.aria-sort]="ariaSort('apr')">
+        <button type="button" class="sort" (click)="sortBy('apr')">
+          Description<span class="arrow" aria-hidden="true">{{ arrow('apr') }}</span>
         </button>
       </th>
       <th class="status" [attr.aria-sort]="ariaSort('status')">
@@ -136,7 +136,7 @@
                 </thead>
                 <tbody>
                   @for (s of sortedSpreads(row.symbol); track s.short_strike + '-' + s.long_strike) {
-                    <tr>
+                    <tr [class.dim]="isSpreadUnprofitable(s)">
                       <td>{{ s.short_strike | number: '1.2-2' }}</td>
                       <td>{{ s.long_strike | number: '1.2-2' }}</td>
                       <td>{{ s.short_delta | number: '1.2-2' }}</td>

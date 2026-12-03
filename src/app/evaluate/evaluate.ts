@@ -43,7 +43,7 @@ interface EvaluationResult {
 
 const IDLE: EvaluationResult = { status: 'idle', spreads: [] };
 
-type MainSortKey = 'symbol' | 'expected_pnl' | 'status';
+type MainSortKey = 'symbol' | 'apr' | 'status';
 type SpreadSortKey =
   | 'short_strike'
   | 'long_strike'
@@ -159,7 +159,7 @@ export class Evaluate {
   protected readonly expanded = signal<Record<string, boolean>>({});
   private runSub: Subscription | undefined;
 
-  protected readonly sortState = signal<SortState<MainSortKey> | null>({ key: 'expected_pnl', dir: 'desc' });
+  protected readonly sortState = signal<SortState<MainSortKey> | null>({ key: 'apr', dir: 'desc' });
   protected readonly sortedRows = computed(() => {
     const state = this.sortState();
     if (!state) return this.rows();
@@ -168,15 +168,15 @@ export class Evaluate {
       switch (state.key) {
         case 'status':
           return this.spreadCount(symbol);
-        case 'expected_pnl':
-          return this.bestPnl(symbol);
+        case 'apr':
+          return this.bestApr(symbol);
         case 'symbol':
           return symbol;
       }
     };
     return [...this.rows()].sort((a, b) => compareNullable(value(a.symbol), value(b.symbol), sign));
   });
-  protected readonly spreadSort = signal<SortState<SpreadSortKey> | null>({ key: 'expected_pnl', dir: 'desc' });
+  protected readonly spreadSort = signal<SortState<SpreadSortKey> | null>({ key: 'apr', dir: 'desc' });
   protected readonly runWidth = signal(DEFAULT_FORM.width);
   protected readonly runTargetApr = signal(DEFAULT_FORM.targetApr);
 
@@ -289,9 +289,20 @@ export class Evaluate {
     return r.status === 'done' ? Math.max(...r.spreads.map((s) => s.expected_pnl)) : null;
   }
 
+  private bestApr(symbol: string): number | null {
+    const r = this.result(symbol);
+    if (r.status !== 'done') return null;
+    const aprs = r.spreads.map((s) => this.annual(s).apr).filter((v): v is number => v !== null);
+    return aprs.length > 0 ? Math.max(...aprs) : null;
+  }
+
   protected isUnprofitable(symbol: string): boolean {
     const best = this.bestPnl(symbol);
     return best !== null && !(best > 0);
+  }
+
+  protected isSpreadUnprofitable(spread: Spread): boolean {
+    return !(spread.expected_pnl > 0);
   }
 
   protected setField(key: keyof EvaluateForm, event: Event): void {
