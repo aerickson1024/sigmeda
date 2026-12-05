@@ -38,11 +38,14 @@ function compareRows(a: Stock, b: Stock, key: SortKey, sign: number): number {
 
 const VOLUME_MIN_OPTIONS = [100_000, 500_000, 1_000_000, 2_500_000, 5_000_000, 10_000_000];
 const VOLUME_MAX_OPTIONS = [500_000, 1_000_000, 2_500_000, 5_000_000, 10_000_000, 25_000_000];
+const ADV_OPTIONS = [10, 100, 1_000, 10_000];
+const ADV_DEFAULT = 1_000;
 const FILTER_DEBOUNCE_MS = 500;
 const IV_MIN_GAP = 1;
-const IV_RANK_DEFAULT = { min: 50, max: 75 };
-const IV_INDEX_DEFAULT = { min: 30, max: 60 };
-type FilterTarget = 'text' | 'minPrice' | 'minVolume' | 'maxVolume' | 'iv' | 'ivIndex';
+const PRICE_DEFAULT = 50;
+const IV_RANK_DEFAULT = { min: 30, max: 70 };
+const IV_INDEX_DEFAULT = { min: 30, max: 70 };
+type FilterTarget = 'text' | 'minPrice' | 'minVolume' | 'maxVolume' | 'iv' | 'ivIndex' | 'adcv' | 'adpv';
 
 interface FilterCriteria {
   text: string;
@@ -53,38 +56,32 @@ interface FilterCriteria {
   maxIv: number;
   minIvIndex: number;
   maxIvIndex: number;
+  minAdcv: number | null;
+  minAdpv: number | null;
 }
 
-function matchesFilters(
-  row: Stock,
-  text: string,
-  minVol: number | null,
-  maxVol: number | null,
-  minPrice: number | null,
-  minIv: number,
-  maxIv: number,
-  minIvIndex: number,
-  maxIvIndex: number,
-): boolean {
-  if (text && !(row.description?.toLowerCase().includes(text) || row.symbol.toLowerCase().includes(text))) {
+function matchesFilters(row: Stock, c: FilterCriteria): boolean {
+  if (c.text && !(row.description?.toLowerCase().includes(c.text) || row.symbol.toLowerCase().includes(c.text))) {
     return false;
   }
-  if (minVol !== null || maxVol !== null) {
+  if (c.minVol !== null || c.maxVol !== null) {
     if (row.volume === null) return false;
-    if (minVol !== null && row.volume < minVol) return false;
-    if (maxVol !== null && row.volume > maxVol) return false;
+    if (c.minVol !== null && row.volume < c.minVol) return false;
+    if (c.maxVol !== null && row.volume > c.maxVol) return false;
   }
-  if (minPrice !== null && (row.price === null || row.price < minPrice)) return false;
-  if (minIv > 0 || maxIv < 100) {
+  if (c.minPrice !== null && (row.price === null || row.price < c.minPrice)) return false;
+  if (c.minIv > 0 || c.maxIv < 100) {
     if (row.iv_rank === null) return false;
     const ivRank = Math.round(row.iv_rank * 1000) / 10;
-    if (ivRank < minIv || ivRank > maxIv) return false;
+    if (ivRank < c.minIv || ivRank > c.maxIv) return false;
   }
-  if (minIvIndex > 0 || maxIvIndex < 100) {
+  if (c.minIvIndex > 0 || c.maxIvIndex < 100) {
     if (row.implied_volatility_index === null) return false;
     const ivIndex = Math.round(row.implied_volatility_index * 1000) / 10;
-    if (ivIndex < minIvIndex || ivIndex > maxIvIndex) return false;
+    if (ivIndex < c.minIvIndex || ivIndex > c.maxIvIndex) return false;
   }
+  if (c.minAdcv !== null && (row.average_call_volume === null || row.average_call_volume <= c.minAdcv)) return false;
+  if (c.minAdpv !== null && (row.average_put_volume === null || row.average_put_volume <= c.minAdpv)) return false;
   return true;
 }
 
@@ -127,24 +124,29 @@ export class Stocks {
   protected readonly text = signal('');
   protected readonly minVol = signal<number | null>(null);
   protected readonly maxVol = signal<number | null>(null);
-  protected readonly minPrice = signal<number | null>(null);
-  protected readonly minPriceText = signal('');
+  protected readonly minPrice = signal<number | null>(PRICE_DEFAULT);
+  protected readonly minPriceText = signal(PRICE_DEFAULT.toFixed(2));
   protected readonly minIv = signal(IV_RANK_DEFAULT.min);
   protected readonly maxIv = signal(IV_RANK_DEFAULT.max);
   protected readonly minIvIndex = signal(IV_INDEX_DEFAULT.min);
   protected readonly maxIvIndex = signal(IV_INDEX_DEFAULT.max);
   protected readonly minOptions = VOLUME_MIN_OPTIONS;
   protected readonly maxOptions = VOLUME_MAX_OPTIONS;
+  protected readonly minAdcv = signal<number | null>(ADV_DEFAULT);
+  protected readonly minAdpv = signal<number | null>(ADV_DEFAULT);
+  protected readonly advOptions = ADV_OPTIONS;
 
   private readonly applied = signal<FilterCriteria>({
     text: '',
     minVol: null,
     maxVol: null,
-    minPrice: null,
+    minPrice: PRICE_DEFAULT,
     minIv: IV_RANK_DEFAULT.min,
     maxIv: IV_RANK_DEFAULT.max,
     minIvIndex: IV_INDEX_DEFAULT.min,
     maxIvIndex: IV_INDEX_DEFAULT.max,
+    minAdcv: ADV_DEFAULT,
+    minAdpv: ADV_DEFAULT,
   });
   private applyTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -153,11 +155,8 @@ export class Stocks {
   private toastTimer: ReturnType<typeof setTimeout> | undefined;
 
   protected readonly filteredRows = computed(() => {
-    const { text, minVol, maxVol, minPrice, minIv, maxIv, minIvIndex, maxIvIndex } = this.applied();
-    const query = text.trim().toLowerCase();
-    return this.view().rows.filter((row) =>
-      matchesFilters(row, query, minVol, maxVol, minPrice, minIv, maxIv, minIvIndex, maxIvIndex),
-    );
+    const criteria = this.applied();
+    return this.view().rows.filter((row) => matchesFilters(row, criteria));
   });
 
   protected readonly sortedRows = computed(() => {
@@ -242,10 +241,14 @@ export class Stocks {
     if (this.filtersOpen()) {
       this.clearFilters();
     } else {
+      this.minPrice.set(PRICE_DEFAULT);
+      this.minPriceText.set(PRICE_DEFAULT.toFixed(2));
       this.minIv.set(IV_RANK_DEFAULT.min);
       this.maxIv.set(IV_RANK_DEFAULT.max);
       this.minIvIndex.set(IV_INDEX_DEFAULT.min);
       this.maxIvIndex.set(IV_INDEX_DEFAULT.max);
+      this.minAdcv.set(ADV_DEFAULT);
+      this.minAdpv.set(ADV_DEFAULT);
       this.applyNow();
     }
     this.filtersOpen.update((open) => !open);
@@ -263,6 +266,16 @@ export class Stocks {
 
   protected onMaxVolume(event: Event): void {
     this.maxVol.set(optionValue(event));
+    this.scheduleApply();
+  }
+
+  protected onMinAdcv(event: Event): void {
+    this.minAdcv.set(optionValue(event));
+    this.scheduleApply();
+  }
+
+  protected onMinAdpv(event: Event): void {
+    this.minAdpv.set(optionValue(event));
     this.scheduleApply();
   }
 
@@ -354,6 +367,12 @@ export class Stocks {
         this.minIvIndex.set(0);
         this.maxIvIndex.set(100);
         break;
+      case 'adcv':
+        this.minAdcv.set(null);
+        break;
+      case 'adpv':
+        this.minAdpv.set(null);
+        break;
     }
     this.scheduleApply();
   }
@@ -388,6 +407,8 @@ export class Stocks {
     this.maxIv.set(100);
     this.minIvIndex.set(0);
     this.maxIvIndex.set(100);
+    this.minAdcv.set(null);
+    this.minAdpv.set(null);
     this.applyNow();
   }
 
@@ -401,7 +422,7 @@ export class Stocks {
     this.selected.set({});
     this.applyTimer = undefined;
     this.applied.set({
-      text: this.text(),
+      text: this.text().trim().toLowerCase(),
       minVol: this.minVol(),
       maxVol: this.maxVol(),
       minPrice: this.minPrice(),
@@ -409,6 +430,8 @@ export class Stocks {
       maxIv: this.maxIv(),
       minIvIndex: this.minIvIndex(),
       maxIvIndex: this.maxIvIndex(),
+      minAdcv: this.minAdcv(),
+      minAdpv: this.minAdpv(),
     });
   }
 

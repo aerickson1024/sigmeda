@@ -101,10 +101,11 @@ async function loadWithDefaults(payload: StockPayload): Promise<ComponentFixture
   return fixture;
 }
 
-// Sets both IV ranges to the full 0-100 scale so tests that are not about IV see every row.
+// Clears the price minimum and sets both IV ranges to the full 0-100 scale so tests that are not about them see every row.
 function widenIvFilters(fixture: ComponentFixture<Stocks>): void {
   const el = fixture.nativeElement as HTMLElement;
   const fields: [string, string][] = [
+    ['.filter-min-price', ''],
     ['.filter-iv-min', '0'],
     ['.filter-iv-max', '100'],
     ['.filter-iv-index-min', '0'],
@@ -120,9 +121,22 @@ function widenIvFilters(fixture: ComponentFixture<Stocks>): void {
   fixture.detectChanges();
 }
 
+// Clears the ADCV and ADPV minimums so tests that are not about them see every row.
+function widenAdvFilters(fixture: ComponentFixture<Stocks>): void {
+  const el = fixture.nativeElement as HTMLElement;
+  for (const selector of ['.filter-min-adcv', '.filter-min-adpv']) {
+    el.querySelector<HTMLSelectElement>(selector)!.value = '';
+    el.querySelector(selector)!.dispatchEvent(new Event('change'));
+  }
+  fixture.detectChanges();
+  vi.advanceTimersByTime(500);
+  fixture.detectChanges();
+}
+
 async function loadStocks(payload: StockPayload): Promise<ComponentFixture<Stocks>> {
   const fixture = await loadWithDefaults(payload);
   widenIvFilters(fixture);
+  widenAdvFilters(fixture);
   return fixture;
 }
 
@@ -214,6 +228,7 @@ describe('Stocks', () => {
     fixture.detectChanges();
     await fixture.whenStable();
     widenIvFilters(fixture);
+    widenAdvFilters(fixture);
     const cells = Array.from(
       (fixture.nativeElement as HTMLElement).querySelectorAll('tbody tr:first-child td'),
     ).map((td) => td.textContent?.trim());
@@ -264,6 +279,7 @@ describe('Stocks', () => {
     fixture.detectChanges();
     await fixture.whenStable();
     widenIvFilters(fixture);
+    widenAdvFilters(fixture);
     const rows = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('tbody tr')).map((tr) =>
       Array.from(tr.querySelectorAll('td'))
         .slice(-2)
@@ -432,6 +448,7 @@ describe('Stocks', () => {
     openFilters(fixture);
     const root = fixture.nativeElement as HTMLElement;
     const input = root.querySelector<HTMLInputElement>('.filter-min-price')!;
+    setField(fixture, '.filter-min-price', '', 'input');
     root.querySelector<HTMLButtonElement>('.min-price-up')?.click();
     root.querySelector<HTMLButtonElement>('.min-price-up')?.click();
     fixture.detectChanges();
@@ -839,20 +856,31 @@ describe('Stocks', () => {
     expect(symbolOrder(fixture)).toEqual(['BBB', 'AAA', 'CCC']);
   });
 
-  it('should apply the default IV rank 50-75 and IV index 30-60 ranges on load', async () => {
+  it('should apply the default IV rank 30-70 and IV index 30-70 ranges on load', async () => {
     const fixture = await loadWithDefaults({
       items: [
-        { symbol: 'LOW', iv_rank: 0.2, implied_volatility_index: 0.2 },
-        { symbol: 'IN', iv_rank: 0.6, implied_volatility_index: 0.45 },
-        { symbol: 'HIGH', iv_rank: 0.9, implied_volatility_index: 0.8 },
+        { symbol: 'LOW', price: 100, iv_rank: 0.2, implied_volatility_index: 0.2, average_call_volume: 5000, average_put_volume: 5000 },
+        { symbol: 'IN', price: 100, iv_rank: 0.6, implied_volatility_index: 0.45, average_call_volume: 5000, average_put_volume: 5000 },
+        { symbol: 'HIGH', price: 100, iv_rank: 0.9, implied_volatility_index: 0.8, average_call_volume: 5000, average_put_volume: 5000 },
       ],
     });
     const el = fixture.nativeElement as HTMLElement;
-    expect(el.querySelector<HTMLInputElement>('.filter-iv-min')!.value).toBe('50');
-    expect(el.querySelector<HTMLInputElement>('.filter-iv-max')!.value).toBe('75');
+    expect(el.querySelector<HTMLInputElement>('.filter-iv-min')!.value).toBe('30');
+    expect(el.querySelector<HTMLInputElement>('.filter-iv-max')!.value).toBe('70');
     expect(el.querySelector<HTMLInputElement>('.filter-iv-index-min')!.value).toBe('30');
-    expect(el.querySelector<HTMLInputElement>('.filter-iv-index-max')!.value).toBe('60');
+    expect(el.querySelector<HTMLInputElement>('.filter-iv-index-max')!.value).toBe('70');
     expect(symbolOrder(fixture)).toEqual(['IN']);
+  });
+
+  it('should default the minimum price to 50 on load', async () => {
+    const fixture = await loadWithDefaults({
+      items: [
+        { symbol: 'LOW', price: 49.99, iv_rank: 0.5, implied_volatility_index: 0.5, average_call_volume: 5000, average_put_volume: 5000 },
+        { symbol: 'HIGH', price: 50.01, iv_rank: 0.5, implied_volatility_index: 0.5, average_call_volume: 5000, average_put_volume: 5000 },
+      ],
+    });
+    expect((fixture.nativeElement as HTMLElement).querySelector<HTMLInputElement>('.filter-min-price')!.value).toBe('50.00');
+    expect(symbolOrder(fixture)).toEqual(['HIGH']);
   });
 
   it('should restore the default ranges when the filter panel reopens', async () => {
@@ -860,22 +888,94 @@ describe('Stocks', () => {
     toggleFilters(fixture);
     toggleFilters(fixture);
     const el = fixture.nativeElement as HTMLElement;
-    expect(el.querySelector<HTMLInputElement>('.filter-iv-min')!.value).toBe('50');
-    expect(el.querySelector<HTMLInputElement>('.filter-iv-max')!.value).toBe('75');
+    expect(el.querySelector<HTMLInputElement>('.filter-iv-min')!.value).toBe('30');
+    expect(el.querySelector<HTMLInputElement>('.filter-iv-max')!.value).toBe('70');
     expect(el.querySelector<HTMLInputElement>('.filter-iv-index-min')!.value).toBe('30');
-    expect(el.querySelector<HTMLInputElement>('.filter-iv-index-max')!.value).toBe('60');
+    expect(el.querySelector<HTMLInputElement>('.filter-iv-index-max')!.value).toBe('70');
   });
 
   it('should show all rows when the filter panel closes after loading with defaults', async () => {
     const fixture = await loadWithDefaults({
       items: [
-        { symbol: 'LOW', iv_rank: 0.2, implied_volatility_index: 0.2 },
-        { symbol: 'IN', iv_rank: 0.6, implied_volatility_index: 0.45 },
-        { symbol: 'HIGH', iv_rank: 0.9, implied_volatility_index: 0.8 },
+        { symbol: 'LOW', price: 100, iv_rank: 0.2, implied_volatility_index: 0.2, average_call_volume: 5000, average_put_volume: 5000 },
+        { symbol: 'IN', price: 100, iv_rank: 0.6, implied_volatility_index: 0.45, average_call_volume: 5000, average_put_volume: 5000 },
+        { symbol: 'HIGH', price: 100, iv_rank: 0.9, implied_volatility_index: 0.8, average_call_volume: 5000, average_put_volume: 5000 },
       ],
     });
     expect(symbolOrder(fixture)).toEqual(['IN']);
     toggleFilters(fixture);
     expect(symbolOrder(fixture)).toEqual(['LOW', 'IN', 'HIGH']);
+  });
+
+  it('should default ADCV and ADPV to greater than 1000 on load', async () => {
+    const fixture = await loadWithDefaults({
+      items: [
+        { symbol: 'LOW', price: 100, iv_rank: 0.6, implied_volatility_index: 0.45, average_call_volume: 1000, average_put_volume: 5000 },
+        { symbol: 'HIGH', price: 100, iv_rank: 0.6, implied_volatility_index: 0.45, average_call_volume: 1001, average_put_volume: 5000 },
+      ],
+    });
+    const el = fixture.nativeElement as HTMLElement;
+    expect(el.querySelector<HTMLSelectElement>('.filter-min-adcv')!.value).toBe('1000');
+    expect(el.querySelector<HTMLSelectElement>('.filter-min-adpv')!.value).toBe('1000');
+    expect(symbolOrder(fixture)).toEqual(['HIGH']);
+  });
+
+  it('should list ADCV and ADPV options as greater-than thresholds', async () => {
+    const fixture = await loadStocks({ items });
+    const labels = (selector: string) =>
+      Array.from((fixture.nativeElement as HTMLElement).querySelectorAll(`${selector} option`)).map((o) =>
+        o.textContent?.trim(),
+      );
+    expect(labels('.filter-min-adcv')).toEqual(['ADCV', '>10', '>100', '>1000', '>10000']);
+    expect(labels('.filter-min-adpv')).toEqual(['ADPV', '>10', '>100', '>1000', '>10000']);
+  });
+
+  it('should show ADCV only when strictly above the minimum and hide missing values', async () => {
+    const fixture = await loadStocks({
+      items: [
+        { symbol: 'EQ', average_call_volume: 1000 },
+        { symbol: 'NONE', average_call_volume: null },
+        { symbol: 'OVER', average_call_volume: 1001 },
+      ],
+    });
+    setField(fixture, '.filter-min-adcv', '1000', 'change');
+    expect(symbolOrder(fixture)).toEqual(['OVER']);
+  });
+
+  it('should combine ADCV and ADPV minimums', async () => {
+    const fixture = await loadStocks({
+      items: [
+        { symbol: 'CALL', average_call_volume: 5000, average_put_volume: 500 },
+        { symbol: 'PUT', average_call_volume: 500, average_put_volume: 5000 },
+        { symbol: 'BOTH', average_call_volume: 5000, average_put_volume: 5000 },
+      ],
+    });
+    setField(fixture, '.filter-min-adcv', '1000', 'change');
+    setField(fixture, '.filter-min-adpv', '1000', 'change');
+    expect(symbolOrder(fixture)).toEqual(['BOTH']);
+  });
+
+  it('should clear the ADCV minimum on ctrl+click', async () => {
+    const fixture = await loadStocks({
+      items: [
+        { symbol: 'LOW', average_call_volume: 500 },
+        { symbol: 'HIGH', average_call_volume: 5000 },
+      ],
+    });
+    setField(fixture, '.filter-min-adcv', '1000', 'change');
+    expect(symbolOrder(fixture)).toEqual(['HIGH']);
+    ctrlClickField(fixture, '.filter-min-adcv');
+    expect((fixture.nativeElement as HTMLElement).querySelector<HTMLSelectElement>('.filter-min-adcv')!.value).toBe('');
+    expect(symbolOrder(fixture)).toEqual(['LOW', 'HIGH']);
+  });
+
+  it('should reset ADCV and ADPV to greater than 1000 when the filter panel reopens', async () => {
+    const fixture = await loadStocks({ items });
+    setField(fixture, '.filter-min-adcv', '10', 'change');
+    toggleFilters(fixture);
+    toggleFilters(fixture);
+    const el = fixture.nativeElement as HTMLElement;
+    expect(el.querySelector<HTMLSelectElement>('.filter-min-adcv')!.value).toBe('1000');
+    expect(el.querySelector<HTMLSelectElement>('.filter-min-adpv')!.value).toBe('1000');
   });
 });

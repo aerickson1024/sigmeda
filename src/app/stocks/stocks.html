@@ -170,6 +170,28 @@
           </div>
         </div>
       </div>
+      <select
+        class="filter-min-adcv"
+        aria-label="Minimum average call volume"
+        (change)="onMinAdcv($event)"
+        (mousedown)="ctrlClear($event, 'adcv')"
+      >
+        <option value="" [selected]="minAdcv() === null">ADCV</option>
+        @for (v of advOptions; track v) {
+          <option [value]="v" [selected]="v === minAdcv()">&gt;{{ v }}</option>
+        }
+      </select>
+      <select
+        class="filter-min-adpv"
+        aria-label="Minimum average put volume"
+        (change)="onMinAdpv($event)"
+        (mousedown)="ctrlClear($event, 'adpv')"
+      >
+        <option value="" [selected]="minAdpv() === null">ADPV</option>
+        @for (v of advOptions; track v) {
+          <option [value]="v" [selected]="v === minAdpv()">&gt;{{ v }}</option>
+        }
+      </select>
     </div>
   </div>
   </div>
