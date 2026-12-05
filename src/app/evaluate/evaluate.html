@@ -6,6 +6,11 @@
   @if (evaluated()) {
     <span class="profitable-count">{{ profitableCount() }} profitable</span>
   }
+  <span class="live-info">
+    @if (mode() === 'live') {
+      <span>Active subscriptions: {{ subscriptions() }}</span>
+    }
+  </span>
 </div>
 <form class="params" (submit)="$event.preventDefault(); run()">
   <label>DTE <span class="num-field"><input type="number" min="1" step="1" [value]="form().targetDte" (input)="setField('targetDte', $event)" /><span class="num-steps"><button type="button" aria-label="Increase Target DTE" (click)="stepField('targetDte', 1)">&#9650;</button><button type="button" aria-label="Decrease Target DTE" (click)="stepField('targetDte', -1)">&#9660;</button></span></span></label>
@@ -19,8 +24,17 @@
   <label>Stop <span class="num-field"><input type="number" min="0" step="any" [value]="form().stopLoss ?? ''" (input)="setField('stopLoss', $event)" /><span class="num-steps"><button type="button" aria-label="Increase Stop loss" (click)="stepField('stopLoss', 0.1)">&#9650;</button><button type="button" aria-label="Decrease Stop loss" (click)="stepField('stopLoss', -0.1)">&#9660;</button></span></span></label>
   <label>Paths <span class="num-field"><input class="paths" type="number" min="1000" step="1" [value]="form().paths" (input)="setField('paths', $event)" /><span class="num-steps"><button type="button" aria-label="Increase Paths" (click)="stepField('paths', 1000000)">&#9650;</button><button type="button" aria-label="Decrease Paths" (click)="stepField('paths', -1000000)">&#9660;</button></span></span></label>
   <label>APR <span class="num-field"><input type="number" min="0" step="any" [value]="form().targetApr" (input)="setField('targetApr', $event)" /><span class="num-steps"><button type="button" aria-label="Increase Target APR" (click)="stepField('targetApr', 0.1)">&#9650;</button><button type="button" aria-label="Decrease Target APR" (click)="stepField('targetApr', -0.1)">&#9660;</button></span></span></label>
-  <button type="submit" [disabled]="invalid() || running()">{{ running() ? 'Running...' : 'Run' }}</button>
+  <div class="actions">
+    <button type="submit" class="run-button" [disabled]="invalid() || mode() === 'sampling' || (mode() === 'live' && liveStarted())">{{ mode() === 'sampling' ? 'Sampling...' : 'Sample' }}</button>
+    <button type="button" class="run-button live-button" [class.beam]="mode() === 'live' && liveStarted()" [attr.aria-pressed]="mode() === 'live'" [disabled]="!(mode() === 'live' || liveReady())" (click)="toggleLive()">Live@if (mode() === 'live' && liveStarted()) {<span class="beam-line top" aria-hidden="true"></span><span class="beam-line right" aria-hidden="true"></span><span class="beam-line bottom" aria-hidden="true"></span><span class="beam-line left" aria-hidden="true"></span><span class="beam-line second top" aria-hidden="true"></span><span class="beam-line second right" aria-hidden="true"></span><span class="beam-line second bottom" aria-hidden="true"></span><span class="beam-line second left" aria-hidden="true"></span>}</button>
+  </div>
 </form>
+<div class="live-status">
+  @if (liveNotice(); as notice) {
+    <p class="note">{{ notice }}</p>
+  }
+</div>
+<ng-template #symbolTable let-table="table">
 <table>
   <thead>
     <tr>
@@ -28,31 +42,31 @@
         <button
           type="button"
           class="expander"
-          [disabled]="doneSymbols().length === 0"
-          [attr.aria-expanded]="allExpanded()"
-          [attr.aria-label]="allExpanded() ? 'Collapse all rows' : 'Expand all rows'"
-          (click)="toggleAll()"
-        >{{ allExpanded() ? '\u25BE' : '\u25B8' }}</button>
+          [disabled]="doneSymbols(table).length === 0"
+          [attr.aria-expanded]="allExpanded(table)"
+          [attr.aria-label]="allExpanded(table) ? 'Collapse all rows' : 'Expand all rows'"
+          (click)="toggleAll(table)"
+        >{{ allExpanded(table) ? '\u25BE' : '\u25B8' }}</button>
       </th>
-      <th class="center fit" [attr.aria-sort]="ariaSort('symbol')">
-        <button type="button" class="sort" (click)="sortBy('symbol')">
-          Symbol<span class="arrow" aria-hidden="true">{{ arrow('symbol') }}</span>
+      <th class="center fit" [attr.aria-sort]="ariaSort(table, 'symbol')">
+        <button type="button" class="sort" (click)="sortBy(table, 'symbol')">
+          Symbol<span class="arrow" aria-hidden="true">{{ arrow(table, 'symbol') }}</span>
         </button>
       </th>
-      <th class="description" [attr.aria-sort]="ariaSort('apr')">
-        <button type="button" class="sort" (click)="sortBy('apr')">
-          Description<span class="arrow" aria-hidden="true">{{ arrow('apr') }}</span>
+      <th class="description" [attr.aria-sort]="ariaSort(table, 'pl_ratio')">
+        <button type="button" class="sort" (click)="sortBy(table, 'pl_ratio')">
+          Description<span class="arrow" aria-hidden="true">{{ arrow(table, 'pl_ratio') }}</span>
         </button>
       </th>
-      <th class="status" [attr.aria-sort]="ariaSort('status')">
-        <button type="button" class="sort" (click)="sortBy('status')">
-          Status<span class="arrow" aria-hidden="true">{{ arrow('status') }}</span>
+      <th class="status" [attr.aria-sort]="ariaSort(table, 'status')">
+        <button type="button" class="sort" (click)="sortBy(table, 'status')">
+          Status<span class="arrow" aria-hidden="true">{{ arrow(table, 'status') }}</span>
         </button>
       </th>
     </tr>
   </thead>
   <tbody>
-    @for (row of sortedRows(); track row.symbol) {
+    @for (row of rowsFor(table); track row.symbol) {
       <tr class="symbol-row" [class.dim]="isUnprofitable(row.symbol)">
         <td class="toggle">
           <button
@@ -67,12 +81,12 @@
         </td>
         <td class="center fit symbol" title="Click to copy" (click)="copySymbol(row.symbol)">{{ row.symbol }}</td>
         <td class="description" [title]="row.description ?? ''">{{ row.description ?? '-' }}</td>
-        <td class="status">{{ statusText(row.symbol) }}</td>
+        <td class="status">{{ statusText(row.symbol, table) }}</td>
       </tr>
       @if (isExpanded(row.symbol)) {
         <tr class="detail" [id]="'spreads-' + row.symbol">
           <td colspan="4">
-            @if (result(row.symbol).spreads.length) {
+            @if (sortedSpreads(row.symbol, table).length) {
               <table class="spreads">
                 <caption>Expiration {{ result(row.symbol).expiration }} ({{ result(row.symbol).dte }} DTE)</caption>
                 <thead>
@@ -132,39 +146,51 @@
                         MVP<span class="arrow" aria-hidden="true">{{ spreadArrow('mvp') }}</span>
                       </button>
                     </th>
+                    <th [attr.aria-sort]="spreadAriaSort('pl_ratio')">
+                      <button type="button" class="sort" (click)="spreadSortBy('pl_ratio')">
+                        P/L Ratio<span class="arrow" aria-hidden="true">{{ spreadArrow('pl_ratio') }}</span>
+                      </button>
+                    </th>
                   </tr>
                 </thead>
                 <tbody>
-                  @for (s of sortedSpreads(row.symbol); track s.short_strike + '-' + s.long_strike) {
+                  @for (s of sortedSpreads(row.symbol, table); track s.short_strike + '-' + s.long_strike) {
                     <tr [class.dim]="isSpreadUnprofitable(s)">
-                      <td>{{ s.short_strike | number: '1.2-2' }}</td>
-                      <td>{{ s.long_strike | number: '1.2-2' }}</td>
-                      <td>{{ s.short_delta | number: '1.2-2' }}</td>
-                      <td>{{ s.credit | number: '1.2-2' }}</td>
-                      <td>{{ s.max_loss | number: '1.2-2' }}</td>
-                      <td>{{ s.expected_pnl | number: '1.2-2' }}</td>
-                      <td>{{ s.win_rate | percent: '1.1-1' }}</td>
-                      <td>{{ s.avg_days_held | number: '1.1-1' }}</td>
-                      <td [class]="annualClass(annual(s).apr)">{{ annualText(annual(s).apr) }}</td>
-                      <td [class]="annualClass(annual(s).cagr)">{{ annualText(annual(s).cagr) }}</td>
-                      <td [class]="mvpClass(s)">{{ mvpText(s) }}</td>
+                      <td [flashOnChange]="s.short_strike | number: '1.2-2'">{{ s.short_strike | number: '1.2-2' }}</td>
+                      <td [flashOnChange]="s.long_strike | number: '1.2-2'">{{ s.long_strike | number: '1.2-2' }}</td>
+                      <td [flashOnChange]="s.short_delta | number: '1.2-2'">{{ s.short_delta | number: '1.2-2' }}</td>
+                      <td [flashOnChange]="s.credit | number: '1.2-2'">{{ s.credit | number: '1.2-2' }}</td>
+                      <td [flashOnChange]="s.max_loss | number: '1.2-2'">{{ s.max_loss | number: '1.2-2' }}</td>
+                      <td [flashOnChange]="s.expected_pnl | number: '1.2-2'">{{ s.expected_pnl | number: '1.2-2' }}</td>
+                      <td [flashOnChange]="s.win_rate | percent: '1.1-1'">{{ s.win_rate | percent: '1.1-1' }}</td>
+                      <td [flashOnChange]="s.avg_days_held | number: '1.1-1'">{{ s.avg_days_held | number: '1.1-1' }}</td>
+                      <td [class]="annualClass(annual(s).apr)" [flashOnChange]="annualText(annual(s).apr)">{{ annualText(annual(s).apr) }}</td>
+                      <td [class]="annualClass(annual(s).cagr)" [flashOnChange]="annualText(annual(s).cagr)">{{ annualText(annual(s).cagr) }}</td>
+                      <td [class]="mvpClass(s)" [flashOnChange]="mvpText(s)">{{ mvpText(s) }}</td>
+                      <td [flashOnChange]="plRatioText(s)">{{ plRatioText(s) }}</td>
                     </tr>
                   }
                 </tbody>
               </table>
             } @else {
-              <p class="note">{{ statusText(row.symbol) }}</p>
+              <p class="note">{{ statusText(row.symbol, table) }}</p>
             }
           </td>
         </tr>
       }
     } @empty {
       <tr>
-        <td class="empty" colspan="4">{{ droppedCount() ? 'All symbols were dropped.' : 'No stocks selected.' }}</td>
+        <td class="empty" colspan="4">{{ emptyText() }}</td>
       </tr>
     }
   </tbody>
 </table>
+</ng-template>
+<ng-container [ngTemplateOutlet]="symbolTable" [ngTemplateOutletContext]="{ table: 'profitable' }"></ng-container>
+@if (hasUnprofitable()) {
+  <h3 class="unprofitable-heading">Unprofitable</h3>
+  <ng-container [ngTemplateOutlet]="symbolTable" [ngTemplateOutletContext]="{ table: 'unprofitable' }"></ng-container>
+}
 @if (droppedCount() === 1) {
   <p class="note">1 symbol wasn't able to be processed</p>
 } @else if (droppedCount() > 1) {

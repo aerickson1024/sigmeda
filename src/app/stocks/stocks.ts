@@ -43,8 +43,8 @@ const ADV_DEFAULT = 1_000;
 const FILTER_DEBOUNCE_MS = 500;
 const IV_MIN_GAP = 1;
 const PRICE_DEFAULT = 50;
-const IV_RANK_DEFAULT = { min: 30, max: 70 };
-const IV_INDEX_DEFAULT = { min: 30, max: 70 };
+const IV_RANK_DEFAULT = { min: 40, max: 80 };
+const IV_INDEX_DEFAULT = { min: 40, max: 80 };
 type FilterTarget = 'text' | 'minPrice' | 'minVolume' | 'maxVolume' | 'iv' | 'ivIndex' | 'adcv' | 'adpv';
 
 interface FilterCriteria {

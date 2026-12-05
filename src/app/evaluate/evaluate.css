@@ -40,6 +40,15 @@ tbody tr.symbol-row.dim {
   color: #6fcf97;
 }
 
+.live-info {
+  grid-column: 3;
+  justify-self: end;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  color: var(--text-muted);
+}
+
 .params label {
   display: flex;
   flex-direction: column;
@@ -101,8 +110,17 @@ tbody tr.symbol-row.dim {
   cursor: pointer;
 }
 
-.params button[type='submit'] {
+.actions {
   margin-left: auto;
+  display: flex;
+  gap: 0.5rem;
+  align-items: flex-end;
+}
+
+.run-button {
+  position: relative;
+  box-sizing: border-box;
+  height: 32px;
   min-width: 7.2rem;
   background: none;
   color: #6fcf97;
@@ -111,10 +129,111 @@ tbody tr.symbol-row.dim {
   cursor: pointer;
 }
 
-.params button[type='submit']:disabled {
+.live-button {
+  width: 115px;
+  min-width: 115px;
+}
+
+.run-button:disabled {
   color: var(--text-muted);
   border-color: var(--border);
   cursor: default;
+}
+
+.live-button:disabled {
+  filter: brightness(50%);
+}
+
+.run-button:not(:disabled):hover {
+  background: rgba(111, 207, 151, 0.12);
+  box-shadow: 0 0 12px rgba(111, 207, 151, 0.35);
+}
+
+.live-status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  align-items: baseline;
+  color: var(--text-muted);
+}
+
+.live-status .note {
+  margin: 0;
+  color: #e0a458;
+}
+
+@property --s {
+  syntax: '<length>';
+  inherits: true;
+  initial-value: 0px;
+}
+
+.live-button.beam {
+  box-shadow: 0 0 10px rgba(111, 207, 151, 0.45);
+  overflow: hidden;
+  animation: beam-run 2.86s linear infinite;
+}
+
+.beam-line {
+  position: absolute;
+  pointer-events: none;
+}
+
+.beam-line.second {
+  animation: beam-run 2.86s linear -1.43s infinite;
+}
+
+.beam-line.top {
+  top: 0;
+  left: clamp(-40px, calc(var(--s) - 40px), 113px);
+  width: 40px;
+  height: 2px;
+  background: linear-gradient(to right, transparent, #6fcf97);
+}
+
+.beam-line.right {
+  right: 0;
+  top: clamp(-40px, calc(var(--s) - 153px), 30px);
+  width: 2px;
+  height: 40px;
+  background: linear-gradient(to bottom, transparent, #6fcf97);
+}
+
+.beam-line.bottom {
+  bottom: 0;
+  left: clamp(-40px, calc(256px - var(--s)), 113px);
+  width: 40px;
+  height: 2px;
+  background: linear-gradient(to right, #6fcf97, transparent);
+}
+
+.beam-line.left {
+  left: 0;
+  top: clamp(-40px, calc(mod(326px - var(--s), 286px) - 40px), 30px);
+  width: 2px;
+  height: 40px;
+  background: linear-gradient(to bottom, #6fcf97, transparent);
+}
+
+@keyframes beam-run {
+  from {
+    --s: 0px;
+  }
+
+  to {
+    --s: 286px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .live-button.beam {
+    box-shadow: 0 0 10px rgba(111, 207, 151, 0.6);
+    animation: none;
+  }
+
+  .beam-line {
+    display: none;
+  }
 }
 
 .toggle {
@@ -187,9 +306,36 @@ tbody tr.symbol-row.dim {
   cursor: pointer;
 }
 
+.spreads td.flash {
+  animation: cell-flash 1.5s ease-out;
+}
+
+@keyframes cell-flash {
+  from {
+    background: rgba(111, 207, 151, 0.5);
+  }
+  to {
+    background: transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spreads td.flash {
+    animation: none;
+  }
+}
+
 .note {
   color: var(--text-muted);
   margin: 0.25rem 0;
+  text-align: center;
+}
+
+.unprofitable-heading {
+  color: var(--text-muted);
+  font-size: 1rem;
+  font-weight: 600;
+  margin: 1.5rem 0 0.5rem;
 }
 
 th,

@@ -856,7 +856,7 @@ describe('Stocks', () => {
     expect(symbolOrder(fixture)).toEqual(['BBB', 'AAA', 'CCC']);
   });
 
-  it('should apply the default IV rank 30-70 and IV index 30-70 ranges on load', async () => {
+  it('should apply the default IV rank 40-80 and IV index 40-80 ranges on load', async () => {
     const fixture = await loadWithDefaults({
       items: [
         { symbol: 'LOW', price: 100, iv_rank: 0.2, implied_volatility_index: 0.2, average_call_volume: 5000, average_put_volume: 5000 },
@@ -865,10 +865,10 @@ describe('Stocks', () => {
       ],
     });
     const el = fixture.nativeElement as HTMLElement;
-    expect(el.querySelector<HTMLInputElement>('.filter-iv-min')!.value).toBe('30');
-    expect(el.querySelector<HTMLInputElement>('.filter-iv-max')!.value).toBe('70');
-    expect(el.querySelector<HTMLInputElement>('.filter-iv-index-min')!.value).toBe('30');
-    expect(el.querySelector<HTMLInputElement>('.filter-iv-index-max')!.value).toBe('70');
+    expect(el.querySelector<HTMLInputElement>('.filter-iv-min')!.value).toBe('40');
+    expect(el.querySelector<HTMLInputElement>('.filter-iv-max')!.value).toBe('80');
+    expect(el.querySelector<HTMLInputElement>('.filter-iv-index-min')!.value).toBe('40');
+    expect(el.querySelector<HTMLInputElement>('.filter-iv-index-max')!.value).toBe('80');
     expect(symbolOrder(fixture)).toEqual(['IN']);
   });
 
@@ -888,10 +888,10 @@ describe('Stocks', () => {
     toggleFilters(fixture);
     toggleFilters(fixture);
     const el = fixture.nativeElement as HTMLElement;
-    expect(el.querySelector<HTMLInputElement>('.filter-iv-min')!.value).toBe('30');
-    expect(el.querySelector<HTMLInputElement>('.filter-iv-max')!.value).toBe('70');
-    expect(el.querySelector<HTMLInputElement>('.filter-iv-index-min')!.value).toBe('30');
-    expect(el.querySelector<HTMLInputElement>('.filter-iv-index-max')!.value).toBe('70');
+    expect(el.querySelector<HTMLInputElement>('.filter-iv-min')!.value).toBe('40');
+    expect(el.querySelector<HTMLInputElement>('.filter-iv-max')!.value).toBe('80');
+    expect(el.querySelector<HTMLInputElement>('.filter-iv-index-min')!.value).toBe('40');
+    expect(el.querySelector<HTMLInputElement>('.filter-iv-index-max')!.value).toBe('80');
   });
 
   it('should show all rows when the filter panel closes after loading with defaults', async () => {

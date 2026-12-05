@@ -1,9 +1,19 @@
-import { DecimalPipe, PercentPipe } from '@angular/common';
+import { DecimalPipe, NgTemplateOutlet, PercentPipe } from '@angular/common';
 import { Component, DestroyRef, computed, inject, signal } from '@angular/core';
 import { Router } from '@angular/router';
-import { Subscription } from 'rxjs';
-import { ApiService, EvaluateMessage, EvaluateParams, Spread } from '../api.service';
+import { Subject, Subscription } from 'rxjs';
+import {
+  ApiService,
+  EvaluateMessage,
+  EvaluateParams,
+  Leg,
+  LiveMessage,
+  LiveRequest,
+  LiveSymbol,
+  Spread,
+} from '../api.service';
 import { SelectedStocks } from '../stocks/stocks';
+import { FlashOnChange } from './flash-on-change';
 
 interface EvaluateForm {
   targetDte: number;
@@ -39,11 +49,14 @@ interface EvaluationResult {
   dte?: number;
   spreads: Spread[];
   error?: string;
+  realized_vol?: number;
+  legs?: Leg[];
 }
 
 const IDLE: EvaluationResult = { status: 'idle', spreads: [] };
 
-type MainSortKey = 'symbol' | 'apr' | 'status';
+type MainSortKey = 'symbol' | 'pl_ratio' | 'status';
+type TableKey = 'profitable' | 'unprofitable';
 type SpreadSortKey =
   | 'short_strike'
   | 'long_strike'
@@ -55,7 +68,8 @@ type SpreadSortKey =
   | 'avg_days_held'
   | 'apr'
   | 'cagr'
-  | 'mvp';
+  | 'mvp'
+  | 'pl_ratio';
 type AriaSort = 'ascending' | 'descending' | 'none';
 
 interface SortState<K extends string> {
@@ -114,11 +128,16 @@ export function minViablePrice(spread: Spread, width: number, targetApr: number)
   return Math.max(0, mvp);
 }
 
+// Expected P&L as a share of max loss; null when max loss is not positive.
+export function plRatio(spread: Spread): number | null {
+  return spread.max_loss > 0 ? spread.expected_pnl / spread.max_loss : null;
+}
+
 @Component({
   selector: 'app-evaluate',
   templateUrl: './evaluate.html',
   styleUrl: './evaluate.css',
-  imports: [DecimalPipe, PercentPipe],
+  imports: [DecimalPipe, NgTemplateOutlet, PercentPipe, FlashOnChange],
 })
 export class Evaluate {
   // Navigation state is gone after a reload, so history.state is the fallback.
@@ -157,26 +176,65 @@ export class Evaluate {
     () => this.rows().filter((row) => (this.bestPnl(row.symbol) ?? 0) > 0).length,
   );
   protected readonly expanded = signal<Record<string, boolean>>({});
+  protected readonly mode = signal<'idle' | 'sampling' | 'live'>('idle');
+  // Sample results from the last completed Sample run; Live is built from these.
+  private readonly held = signal<Record<string, EvaluationResult>>({});
+  protected readonly liveSymbols = computed<LiveSymbol[]>(() =>
+    Object.entries(this.held()).flatMap(([symbol, r]): LiveSymbol[] =>
+      r.status === 'done' && isProfitable(r) && r.expiration && r.dte !== undefined && r.realized_vol !== undefined && r.legs
+        ? [{ symbol, expiration: r.expiration, dte: r.dte, realized_vol: r.realized_vol, legs: r.legs }]
+        : [],
+    ),
+  );
+  protected readonly liveOpen = signal(false);
+  protected readonly liveReady = computed(
+    () => this.mode() === 'idle' && !this.liveOpen() && this.liveSymbols().length > 0,
+  );
+  protected readonly liveStarted = signal(false);
+  protected readonly subscriptions = signal(0);
+  protected readonly liveNotice = signal<string | null>(null);
+  private readonly stopSignal = new Subject<void>();
   private runSub: Subscription | undefined;
+  private liveSub: Subscription | undefined;
+  private runParams: EvaluateParams | undefined;
+  private pendingSample = false;
+  private stopRequested = false;
+  private liveFinished = false;
 
-  protected readonly sortState = signal<SortState<MainSortKey> | null>({ key: 'apr', dir: 'desc' });
-  protected readonly sortedRows = computed(() => {
-    const state = this.sortState();
-    if (!state) return this.rows();
+  // Symbols whose Sample result had no positive Expected P&L; set during Sample only.
+  protected readonly unprofitableSymbols = signal<ReadonlySet<string>>(new Set());
+  protected readonly rowSort = signal<Record<TableKey, SortState<MainSortKey> | null>>({
+    profitable: { key: 'pl_ratio', dir: 'desc' },
+    unprofitable: { key: 'pl_ratio', dir: 'desc' },
+  });
+  protected readonly hasUnprofitable = computed(() =>
+    this.rows().some((row) => this.unprofitableSymbols().has(row.symbol)),
+  );
+
+  protected rowsFor(table: TableKey) {
+    const unprofitable = this.unprofitableSymbols();
+    const state = this.rowSort()[table];
+    const list = this.rows().filter((row) => unprofitable.has(row.symbol) === (table === 'unprofitable'));
+    if (!state) return list;
     const sign = state.dir === 'asc' ? 1 : -1;
     const value = (symbol: string): string | number | null => {
       switch (state.key) {
         case 'status':
-          return this.spreadCount(symbol);
-        case 'apr':
-          return this.bestApr(symbol);
+          return this.spreadCount(symbol, table);
+        case 'pl_ratio':
+          return this.bestPlRatio(symbol);
         case 'symbol':
           return symbol;
       }
     };
-    return [...this.rows()].sort((a, b) => compareNullable(value(a.symbol), value(b.symbol), sign));
-  });
-  protected readonly spreadSort = signal<SortState<SpreadSortKey> | null>({ key: 'apr', dir: 'desc' });
+    return list.sort((a, b) => compareNullable(value(a.symbol), value(b.symbol), sign));
+  }
+
+  protected emptyText(): string {
+    if (this.rows().length > 0) return 'No profitable symbols.';
+    return this.droppedCount() ? 'All symbols were dropped.' : 'No stocks selected.';
+  }
+  protected readonly spreadSort = signal<SortState<SpreadSortKey> | null>({ key: 'pl_ratio', dir: 'desc' });
   protected readonly runWidth = signal(DEFAULT_FORM.width);
   protected readonly runTargetApr = signal(DEFAULT_FORM.targetApr);
 
@@ -188,6 +246,7 @@ export class Evaluate {
     inject(DestroyRef).onDestroy(() => {
       clearTimeout(this.toastTimer);
       this.runSub?.unsubscribe();
+      this.liveSub?.unsubscribe();
     });
   }
 
@@ -207,16 +266,16 @@ export class Evaluate {
     this.toastTimer = setTimeout(() => this.toasts.set([]), 2000);
   }
 
-  protected sortBy(key: MainSortKey): void {
-    this.sortState.update((current) => nextSort(current, key));
+  protected sortBy(table: TableKey, key: MainSortKey): void {
+    this.rowSort.update((s) => ({ ...s, [table]: nextSort(s[table], key) }));
   }
 
-  protected ariaSort(key: MainSortKey): AriaSort {
-    return ariaSortOf(this.sortState(), key);
+  protected ariaSort(table: TableKey, key: MainSortKey): AriaSort {
+    return ariaSortOf(this.rowSort()[table], key);
   }
 
-  protected arrow(key: MainSortKey): string {
-    return arrowOf(this.ariaSort(key));
+  protected arrow(table: TableKey, key: MainSortKey): string {
+    return arrowOf(this.ariaSort(table, key));
   }
 
   protected spreadSortBy(key: SpreadSortKey): void {
@@ -231,8 +290,13 @@ export class Evaluate {
     return arrowOf(this.spreadAriaSort(key));
   }
 
-  protected sortedSpreads(symbol: string): Spread[] {
+  private visibleSpreads(symbol: string, table: TableKey): Spread[] {
     const spreads = this.result(symbol).spreads;
+    return table === 'profitable' ? spreads.filter((s) => !this.isSpreadUnprofitable(s)) : spreads;
+  }
+
+  protected sortedSpreads(symbol: string, table: TableKey): Spread[] {
+    const spreads = this.visibleSpreads(symbol, table);
     const state = this.spreadSort();
     if (!state) return spreads;
     const sign = state.dir === 'asc' ? 1 : -1;
@@ -273,15 +337,21 @@ export class Evaluate {
     return value !== null && spread.credit < value ? 'below' : '';
   }
 
+  protected plRatioText(spread: Spread): string {
+    const value = plRatio(spread);
+    return value === null ? '-' : `${(value * 100).toFixed(1)}%`;
+  }
+
   private spreadValue(spread: Spread, key: SpreadSortKey): number | null {
     if (key === 'mvp') return this.minViable(spread);
+    if (key === 'pl_ratio') return plRatio(spread);
     if (key === 'apr' || key === 'cagr') return annualize(spread, this.runWidth())[key];
     return spread[key];
   }
 
-  private spreadCount(symbol: string): number | null {
+  private spreadCount(symbol: string, table: TableKey): number | null {
     const r = this.result(symbol);
-    return r.status === 'done' ? r.spreads.length : null;
+    return r.status === 'done' ? this.visibleSpreads(symbol, table).length : null;
   }
 
   private bestPnl(symbol: string): number | null {
@@ -289,11 +359,11 @@ export class Evaluate {
     return r.status === 'done' ? Math.max(...r.spreads.map((s) => s.expected_pnl)) : null;
   }
 
-  private bestApr(symbol: string): number | null {
+  private bestPlRatio(symbol: string): number | null {
     const r = this.result(symbol);
     if (r.status !== 'done') return null;
-    const aprs = r.spreads.map((s) => this.annual(s).apr).filter((v): v is number => v !== null);
-    return aprs.length > 0 ? Math.max(...aprs) : null;
+    const ratios = r.spreads.map((s) => plRatio(s)).filter((v): v is number => v !== null);
+    return ratios.length > 0 ? Math.max(...ratios) : null;
   }
 
   protected isUnprofitable(symbol: string): boolean {
@@ -322,7 +392,7 @@ export class Evaluate {
     return this.results()[symbol] ?? IDLE;
   }
 
-  protected statusText(symbol: string): string {
+  protected statusText(symbol: string, table: TableKey): string {
     const r = this.result(symbol);
     switch (r.status) {
       case 'idle':
@@ -335,8 +405,11 @@ export class Evaluate {
         return 'Simulating';
       case 'error':
         return r.error ?? 'Request failed';
-      case 'done':
-        return r.spreads.length ? `${r.spreads.length} spreads` : 'No strikes in range';
+      case 'done': {
+        if (!r.spreads.length) return 'No strikes in range';
+        const visible = this.visibleSpreads(symbol, table).length;
+        return visible ? `${visible} spreads` : 'No profitable spreads';
+      }
     }
   }
 
@@ -348,26 +421,36 @@ export class Evaluate {
     this.expanded.update((e) => ({ ...e, [symbol]: !e[symbol] }));
   }
 
-  protected readonly doneSymbols = computed(() =>
-    this.rows()
+  protected doneSymbols(table: TableKey): string[] {
+    return this.rowsFor(table)
       .filter((row) => this.result(row.symbol).status === 'done')
-      .map((row) => row.symbol),
-  );
-  protected readonly allExpanded = computed(() => {
-    const done = this.doneSymbols();
-    return done.length > 0 && done.every((symbol) => this.isExpanded(symbol));
-  });
+      .map((row) => row.symbol);
+  }
 
-  protected toggleAll(): void {
-    if (this.allExpanded()) {
-      this.expanded.set({});
+  protected allExpanded(table: TableKey): boolean {
+    const done = this.doneSymbols(table);
+    return done.length > 0 && done.every((symbol) => this.isExpanded(symbol));
+  }
+
+  protected toggleAll(table: TableKey): void {
+    const done = this.doneSymbols(table);
+    if (this.allExpanded(table)) {
+      this.expanded.update((e) => Object.fromEntries(Object.entries(e).filter(([symbol]) => !done.includes(symbol))));
       return;
     }
-    this.expanded.set(Object.fromEntries(this.doneSymbols().map((symbol): [string, boolean] => [symbol, true])));
+    this.expanded.update((e) => ({
+      ...e,
+      ...Object.fromEntries(done.map((symbol): [string, boolean] => [symbol, true])),
+    }));
   }
 
   protected run(): void {
-    if (this.invalid() || this.running()) return;
+    if (this.invalid() || this.mode() === 'sampling') return;
+    if (this.liveSub) {
+      this.pendingSample = true;
+      this.requestStop();
+      return;
+    }
     this.runSub?.unsubscribe();
     const symbols = this.rows().map((row) => row.symbol);
     this.results.set(
@@ -375,14 +458,29 @@ export class Evaluate {
         symbols.map((symbol): [string, EvaluationResult] => [symbol, { status: 'pending', spreads: [] }]),
       ),
     );
+    this.held.set({});
+    this.unprofitableSymbols.set(new Set());
+    this.liveNotice.set(null);
     this.expanded.set({});
     this.runWidth.set(this.form().width);
     this.runTargetApr.set(this.form().targetApr);
-    this.runSub = this.api.evaluateStream(symbols, this.apiParams()).subscribe({
+    this.runParams = this.apiParams();
+    this.mode.set('sampling');
+    this.runSub = this.api.evaluateStream(symbols, this.runParams).subscribe({
       next: (msg) => this.handle(msg),
-      error: () => this.failUnfinished('Connection failed'),
-      complete: () => this.failUnfinished('Connection closed'),
+      error: () => {
+        this.failUnfinished('Connection failed');
+        this.finishSample();
+      },
+      complete: () => {
+        this.failUnfinished('Connection closed');
+        this.finishSample();
+      },
     });
+  }
+
+  private finishSample(): void {
+    if (this.mode() === 'sampling') this.mode.set('idle');
   }
 
   private handle(msg: EvaluateMessage): void {
@@ -403,7 +501,12 @@ export class Evaluate {
           expiration: msg.expiration,
           dte: msg.dte,
           spreads: msg.spreads,
+          realized_vol: msg.realized_vol,
+          legs: msg.legs,
         });
+        if (!isProfitable({ status: 'done', spreads: msg.spreads })) {
+          this.unprofitableSymbols.update((s) => new Set([...s, msg.symbol]));
+        }
         break;
       case 'error':
         if (msg.symbol) {
@@ -413,7 +516,100 @@ export class Evaluate {
         }
         break;
       case 'complete':
+        this.held.set(this.results());
+        this.finishSample();
         break;
+    }
+  }
+
+  protected toggleLive(): void {
+    if (this.mode() === 'live') this.requestStop();
+    else this.startLive();
+  }
+
+  private startLive(): void {
+    const params = this.runParams;
+    if (!params || !this.liveReady()) return;
+    const request: LiveRequest = {
+      symbols: this.liveSymbols(),
+      width: params.width,
+      close_dte: params.closeDte,
+      risk_free_rate: params.riskFreeRate,
+      drift: params.drift,
+      profit_target: params.profitTarget,
+      stop_loss: params.stopLoss,
+      paths: params.paths,
+    };
+    this.results.set(this.held());
+    this.mode.set('live');
+    this.liveOpen.set(true);
+    this.liveStarted.set(false);
+    this.subscriptions.set(0);
+    this.liveNotice.set(null);
+    this.stopRequested = false;
+    this.liveFinished = false;
+    this.liveSub = this.api.liveStream(request, this.stopSignal).subscribe({
+      next: (msg) => this.handleLive(msg),
+      error: () => this.closeLive('Live feed disconnected'),
+      complete: () => this.closeLive(this.liveFinished ? null : 'Live feed disconnected'),
+    });
+  }
+
+  private requestStop(): void {
+    if (this.mode() !== 'live' || this.stopRequested) return;
+    this.stopRequested = true;
+    this.stopSignal.next();
+  }
+
+  private handleLive(msg: LiveMessage): void {
+    switch (msg.type) {
+      case 'live_started':
+        this.liveStarted.set(true);
+        break;
+      case 'subscriptions':
+        this.subscriptions.set(msg.active);
+        break;
+      case 'result':
+        this.setResult(msg.symbol, {
+          status: 'done',
+          expiration: msg.expiration,
+          dte: msg.dte,
+          spreads: msg.spreads,
+          realized_vol: msg.realized_vol,
+          legs: msg.legs,
+        });
+        break;
+      case 'error':
+        if (msg.symbol) {
+          this.setResult(msg.symbol, { status: 'error', spreads: [], error: msg.detail || 'Request failed' });
+        } else {
+          this.liveFinished = true;
+          this.endLiveUi();
+          this.liveNotice.set(msg.detail || 'Live request failed');
+        }
+        break;
+      case 'stopped':
+        this.liveFinished = true;
+        this.endLiveUi();
+        break;
+    }
+  }
+
+  private endLiveUi(): void {
+    if (this.mode() === 'live') this.mode.set('idle');
+    this.liveStarted.set(false);
+    this.subscriptions.set(0);
+  }
+
+  // Runs once the live socket has closed; a Sample run waiting on it starts here.
+  private closeLive(notice: string | null): void {
+    this.liveSub = undefined;
+    this.liveOpen.set(false);
+    this.endLiveUi();
+    if (notice) this.liveNotice.set(notice);
+    if (this.pendingSample) {
+      this.pendingSample = false;
+      this.run();
     }
   }
 
@@ -457,6 +653,10 @@ export class Evaluate {
   private setResult(symbol: string, result: EvaluationResult): void {
     this.results.update((all) => ({ ...all, [symbol]: result }));
   }
+}
+
+function isProfitable(r: EvaluationResult): boolean {
+  return r.spreads.some((s) => s.expected_pnl > 0);
 }
 
 function withoutKey<T>(all: Record<string, T>, key: string): Record<string, T> {

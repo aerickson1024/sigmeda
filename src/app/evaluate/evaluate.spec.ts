@@ -1,8 +1,8 @@
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
-import { Subject } from 'rxjs';
-import { ApiService, EvaluateMessage, EvaluateParams } from '../api.service';
+import { Observable, Subject } from 'rxjs';
+import { ApiService, EvaluateMessage, EvaluateParams, LiveMessage, LiveRequest } from '../api.service';
 import { Evaluate, annualize, minViablePrice } from './evaluate';
 
 const spread = {
@@ -36,15 +36,30 @@ function submit(fixture: { nativeElement: HTMLElement; detectChanges(): void }):
 }
 
 function fakeStream() {
-  const messages = new Subject<EvaluateMessage>();
-  const calls: { symbols: string[]; params: EvaluateParams }[] = [];
-  const service = {
-    evaluateStream: (symbols: string[], params: EvaluateParams) => {
-      calls.push({ symbols, params });
-      return messages;
+  // Each call gets a fresh socket subject so tests can drive several runs.
+  const stream = {
+    messages: new Subject<Record<string, unknown>>(),
+    calls: [] as { symbols: string[]; params: EvaluateParams }[],
+    liveCalls: [] as { request: LiveRequest }[],
+    liveSockets: [] as Subject<Record<string, unknown>>[],
+    stops: 0,
+    service: {
+      evaluateStream: (symbols: string[], params: EvaluateParams) => {
+        stream.calls.push({ symbols, params });
+        stream.messages = new Subject<Record<string, unknown>>();
+        return stream.messages as unknown as Observable<EvaluateMessage>;
+      },
+      liveStream: (request: LiveRequest, stop$: Observable<void>) => {
+        stream.liveCalls.push({ request });
+        const socket = new Subject<Record<string, unknown>>();
+        const stopSub = stop$.subscribe(() => stream.stops++);
+        socket.subscribe({ complete: () => stopSub.unsubscribe() });
+        stream.liveSockets.push(socket);
+        return socket as unknown as Observable<LiveMessage>;
+      },
     },
   };
-  return { messages, calls, service };
+  return stream;
 }
 
 function headerToggle(fixture: { nativeElement: HTMLElement }): HTMLButtonElement {
@@ -91,10 +106,271 @@ function shortStrikes(table: HTMLTableElement): string[] {
   return Array.from(table.tBodies[0].rows, (tr) => tr.cells[0].textContent?.trim() ?? '');
 }
 
+function rowByStrike(table: HTMLTableElement, strike: string): HTMLTableRowElement {
+  return Array.from(table.tBodies[0].rows).find((r) => r.cells[0].textContent?.trim() === strike)!;
+}
+
+function expandEverySymbol(fixture: { nativeElement: HTMLElement; detectChanges(): void }): void {
+  const buttons = Array.from(fixture.nativeElement.querySelectorAll<HTMLButtonElement>('tr.symbol-row button.expander'));
+  buttons.forEach((b) => click(fixture, b));
+}
+
 function click(fixture: { detectChanges(): void }, button: HTMLElement): void {
   button.click();
   fixture.detectChanges();
 }
+
+function sampleResult(symbol: string, pnl: number): Record<string, unknown> {
+  return {
+    type: 'result',
+    symbol,
+    expiration: '2026-12-18',
+    dte: 45,
+    spreads: spreadsWithPnl([[91, pnl]]),
+    realized_vol: 0.3,
+    legs: [{ strike: 91, streamer_symbol: `.${symbol}` }],
+  };
+}
+
+function liveButton(fixture: { nativeElement: HTMLElement }): HTMLButtonElement {
+  return fixture.nativeElement.querySelector('button.live-button') as HTMLButtonElement;
+}
+
+function sampleButton(fixture: { nativeElement: HTMLElement }): HTMLButtonElement {
+  return fixture.nativeElement.querySelector('button[type=submit]') as HTMLButtonElement;
+}
+
+async function completedSample(pnlBySymbol: Record<string, number> = { AAA: 0.2, BBB: -0.1 }) {
+  const stream = fakeStream();
+  TestBed.overrideProvider(ApiService, { useValue: stream.service });
+  const fixture = await setup({ AAA: { symbol: 'AAA' }, BBB: { symbol: 'BBB' } });
+  submit(fixture);
+  for (const [symbol, pnl] of Object.entries(pnlBySymbol)) {
+    stream.messages.next(sampleResult(symbol, pnl));
+  }
+  stream.messages.next({ type: 'complete' });
+  fixture.detectChanges();
+  return { fixture, stream };
+}
+
+function expandRow(fixture: { nativeElement: HTMLElement; detectChanges(): void }, symbol: string): void {
+  const row = Array.from(fixture.nativeElement.querySelectorAll<HTMLElement>('tr.symbol-row')).find(
+    (r) => r.querySelector('td.symbol')?.textContent?.trim() === symbol,
+  );
+  click(fixture, row!.querySelector<HTMLButtonElement>('button.expander')!);
+}
+
+function firstSpreadRow(fixture: { nativeElement: HTMLElement }): HTMLTableRowElement {
+  return subTable(fixture).tBodies[0].rows[0];
+}
+
+function liveSpreadResult(credit: number): Record<string, unknown> {
+  return { ...sampleResult('AAA', 0.2), spreads: [{ ...spreadsWithPnl([[91, 0.2]])[0], credit }] };
+}
+
+describe('Evaluate cell flash', () => {
+  beforeEach(() => {
+    TestBed.configureTestingModule({ providers: [provideHttpClient(), provideHttpClientTesting()] });
+  });
+
+  afterEach(() => {
+    history.replaceState(null, '');
+  });
+
+  it('should not flash cells on first render', async () => {
+    const { fixture } = await completedSample();
+    expandRow(fixture, 'AAA');
+    expect(fixture.nativeElement.querySelectorAll('td.flash').length).toBe(0);
+  });
+
+  it('should flash only the cell whose displayed value changed', async () => {
+    const { fixture, stream } = await completedSample();
+    expandRow(fixture, 'AAA');
+    click(fixture, liveButton(fixture));
+    stream.liveSockets[0].next({ type: 'live_started' });
+    stream.liveSockets[0].next(liveSpreadResult(1.9));
+    fixture.detectChanges();
+    const row = firstSpreadRow(fixture);
+    expect(row.cells[3].classList).toContain('flash');
+    expect(row.cells[0].classList).not.toContain('flash');
+  });
+
+  it('should not flash when the displayed value is unchanged', async () => {
+    const { fixture, stream } = await completedSample();
+    expandRow(fixture, 'AAA');
+    click(fixture, liveButton(fixture));
+    stream.liveSockets[0].next({ type: 'live_started' });
+    stream.liveSockets[0].next(liveSpreadResult(1.5));
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelectorAll('td.flash').length).toBe(0);
+  });
+
+  it('should clear the flash when the animation ends and flash again on the next change', async () => {
+    const { fixture, stream } = await completedSample();
+    expandRow(fixture, 'AAA');
+    click(fixture, liveButton(fixture));
+    stream.liveSockets[0].next({ type: 'live_started' });
+    stream.liveSockets[0].next(liveSpreadResult(1.9));
+    fixture.detectChanges();
+    const cell = firstSpreadRow(fixture).cells[3];
+    cell.dispatchEvent(new Event('animationend'));
+    fixture.detectChanges();
+    expect(cell.classList).not.toContain('flash');
+
+    stream.liveSockets[0].next(liveSpreadResult(2.1));
+    fixture.detectChanges();
+    expect(firstSpreadRow(fixture).cells[3].classList).toContain('flash');
+  });
+});
+
+describe('Evaluate live', () => {
+  beforeEach(() => {
+    TestBed.configureTestingModule({ providers: [provideHttpClient(), provideHttpClientTesting()] });
+  });
+
+  afterEach(() => {
+    history.replaceState(null, '');
+  });
+
+  it('should keep Live disabled until a Sample run completes', async () => {
+    const stream = fakeStream();
+    TestBed.overrideProvider(ApiService, { useValue: stream.service });
+    const fixture = await setup({ AAA: { symbol: 'AAA' } });
+    expect(liveButton(fixture).disabled).toBe(true);
+    submit(fixture);
+    expect(liveButton(fixture).disabled).toBe(true);
+    expect(sampleButton(fixture).disabled).toBe(true);
+    expect(sampleButton(fixture).textContent).toContain('Sampling');
+  });
+
+  it('should enable Live only when a sampled symbol is profitable', async () => {
+    const { fixture } = await completedSample();
+    expect(liveButton(fixture).disabled).toBe(false);
+    expect(sampleButton(fixture).disabled).toBe(false);
+  });
+
+  it('should keep Live disabled when no sampled symbol is profitable', async () => {
+    const { fixture } = await completedSample({ AAA: -0.2, BBB: -0.1 });
+    expect(liveButton(fixture).disabled).toBe(true);
+  });
+
+  it('should send only profitable symbols with the Sample parameters', async () => {
+    const { fixture, stream } = await completedSample();
+    click(fixture, liveButton(fixture));
+    expect(stream.liveCalls).toHaveLength(1);
+    const request = stream.liveCalls[0].request;
+    expect(request.symbols.map((s) => s.symbol)).toEqual(['AAA']);
+    expect(request.symbols[0].realized_vol).toBe(0.3);
+    expect(request.width).toBe(10);
+    expect(request.risk_free_rate).toBeCloseTo(0.05);
+    expect(request.stop_loss).toBeNull();
+    expect('target_dte' in request).toBe(false);
+  });
+
+  it('should mark Live active on live_started and send stop on the next click', async () => {
+    const { fixture, stream } = await completedSample();
+    click(fixture, liveButton(fixture));
+    stream.liveSockets[0].next({ type: 'live_started' });
+    fixture.detectChanges();
+    expect(liveButton(fixture).getAttribute('aria-pressed')).toBe('true');
+    expect(liveButton(fixture).classList).toContain('beam');
+    click(fixture, liveButton(fixture));
+    click(fixture, liveButton(fixture));
+    expect(stream.stops).toBe(1);
+  });
+
+  it('should show the subscription count and keep rows on live results', async () => {
+    const { fixture, stream } = await completedSample();
+    click(fixture, liveButton(fixture));
+    stream.liveSockets[0].next({ type: 'subscriptions', active: 3, sessions: [] });
+    stream.liveSockets[0].next(sampleResult('AAA', -0.5));
+    fixture.detectChanges();
+    const text = (fixture.nativeElement as HTMLElement).textContent ?? '';
+    expect(text).toContain('Active subscriptions: 3');
+    expect(symbolOrder(fixture)).toEqual(expect.arrayContaining(['AAA', 'BBB']));
+  });
+
+  it('should keep a symbol and show its error when a live symbol fails', async () => {
+    const { fixture, stream } = await completedSample();
+    click(fixture, liveButton(fixture));
+    stream.liveSockets[0].next({ type: 'error', symbol: 'AAA', detail: 'no quote' });
+    fixture.detectChanges();
+    expect((fixture.nativeElement as HTMLElement).textContent).toContain('no quote');
+    expect(symbolOrder(fixture)).toContain('AAA');
+  });
+
+  it('should show a notice when the socket closes without stopped', async () => {
+    const { fixture, stream } = await completedSample();
+    click(fixture, liveButton(fixture));
+    stream.liveSockets[0].complete();
+    fixture.detectChanges();
+    expect((fixture.nativeElement as HTMLElement).textContent).toContain('Live feed disconnected');
+    expect(liveButton(fixture).getAttribute('aria-pressed')).toBe('false');
+    expect(liveButton(fixture).disabled).toBe(false);
+  });
+
+  it('should clear the counter and notice after stopped', async () => {
+    const { fixture, stream } = await completedSample();
+    click(fixture, liveButton(fixture));
+    stream.liveSockets[0].next({ type: 'live_started' });
+    stream.liveSockets[0].next({ type: 'subscriptions', active: 2, sessions: [] });
+    click(fixture, liveButton(fixture));
+    stream.liveSockets[0].next({ type: 'stopped' });
+    stream.liveSockets[0].complete();
+    fixture.detectChanges();
+    const text = (fixture.nativeElement as HTMLElement).textContent ?? '';
+    expect(text).not.toContain('Active subscriptions');
+    expect(liveButton(fixture).classList).not.toContain('beam');
+    expect(fixture.nativeElement.querySelector('.live-status .note')).toBeNull();
+  });
+
+  it('should show a rejection detail and keep it after the socket closes', async () => {
+    const { fixture, stream } = await completedSample();
+    click(fixture, liveButton(fixture));
+    stream.liveSockets[0].next({ type: 'error', detail: 'Live limit reached' });
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.live-status .note')?.textContent).toContain('Live limit reached');
+    stream.liveSockets[0].complete();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.live-status .note')?.textContent).toContain('Live limit reached');
+  });
+
+  it('should stop Live before Sample starts', async () => {
+    const { fixture, stream } = await completedSample();
+    click(fixture, liveButton(fixture));
+    stream.liveSockets[0].next({ type: 'live_started' });
+    submit(fixture);
+    expect(stream.stops).toBe(1);
+    expect(stream.calls).toHaveLength(1);
+    stream.liveSockets[0].complete();
+    fixture.detectChanges();
+    expect(stream.calls).toHaveLength(2);
+  });
+
+  it('should show live info beside the profitable count', async () => {
+    const { fixture, stream } = await completedSample();
+    click(fixture, liveButton(fixture));
+    stream.liveSockets[0].next({ type: 'subscriptions', active: 3, sessions: [] });
+    stream.liveSockets[0].next(sampleResult('AAA', 0.2));
+    fixture.detectChanges();
+    const info = fixture.nativeElement.querySelector('.heading .live-info') as HTMLElement;
+    expect(info.textContent).toContain('Active subscriptions: 3');
+    expect(fixture.nativeElement.querySelector('.live-status')?.textContent).not.toContain('Active subscriptions');
+  });
+
+  it('should start Live again after a stop', async () => {
+    const { fixture, stream } = await completedSample();
+    click(fixture, liveButton(fixture));
+    stream.liveSockets[0].next({ type: 'live_started' });
+    click(fixture, liveButton(fixture));
+    stream.liveSockets[0].next({ type: 'stopped' });
+    stream.liveSockets[0].complete();
+    fixture.detectChanges();
+    click(fixture, liveButton(fixture));
+    expect(stream.liveCalls).toHaveLength(2);
+    expect(stream.liveSockets).toHaveLength(2);
+  });
+});
 
 describe('Evaluate', () => {
   beforeEach(() => {
@@ -203,7 +479,7 @@ describe('Evaluate', () => {
     const cells = Array.from(fixture.nativeElement.querySelectorAll('table.spreads tbody td'), (td) =>
       (td as HTMLElement).textContent?.trim(),
     );
-    expect(cells).toEqual(['95.00', '85.00', '-0.30', '1.50', '8.50', '0.40', '62.0%', '12.3', '139.2%', '289.7%', '1.16']);
+    expect(cells).toEqual(['95.00', '85.00', '-0.30', '1.50', '8.50', '0.40', '62.0%', '12.3', '139.2%', '289.7%', '1.16', '4.7%']);
   });
 
   it('should keep unfinished symbols when the socket closes early', async () => {
@@ -275,7 +551,7 @@ describe('Evaluate', () => {
     expect(ariaOf(header(mainTable(fixture), 'Status'))).toBe('none');
   });
 
-  it('should sort by best APR, defaulting to descending', async () => {
+  it('should sort by best P/L ratio, defaulting to descending', async () => {
     const stream = fakeStream();
     TestBed.overrideProvider(ApiService, { useValue: stream.service });
     const fixture = await setup({ CCC: { symbol: 'CCC' }, AAA: { symbol: 'AAA' }, BBB: { symbol: 'BBB' } });
@@ -363,35 +639,49 @@ describe('Evaluate', () => {
     stream.messages.next({ type: 'result', symbol: 'BBB', expiration: '2026-12-18', dte: 45, spreads: spreadsWithPnl([[93, -0.1], [90, 0]]) });
     fixture.detectChanges();
 
-    const dimmed = Array.from(mainTable(fixture).tBodies[0].querySelectorAll('tr.symbol-row'))
+    const dimmed = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll<HTMLElement>('tr.symbol-row'))
       .filter((tr) => tr.classList.contains('dim'))
       .map((tr) => tr.querySelector('td.symbol')?.textContent?.trim());
     expect(dimmed).toEqual(['BBB']);
   });
 
-  it('should rank a symbol by its best APR rather than best Expected P&L', async () => {
+  it('should rank a symbol by its best P/L ratio rather than best Expected P&L', async () => {
     const stream = fakeStream();
     TestBed.overrideProvider(ApiService, { useValue: stream.service });
     const fixture = await setup({ AAA: { symbol: 'AAA' }, BBB: { symbol: 'BBB' }, CCC: { symbol: 'CCC' } });
     submit(fixture);
-    stream.messages.next({ type: 'result', symbol: 'AAA', expiration: '2026-12-18', dte: 45, spreads: [{ ...spread, expected_pnl: 0.9, avg_days_held: 40 }] });
-    stream.messages.next({ type: 'result', symbol: 'BBB', expiration: '2026-12-18', dte: 45, spreads: [{ ...spread, expected_pnl: 0.2, avg_days_held: 2 }] });
+    stream.messages.next({ type: 'result', symbol: 'AAA', expiration: '2026-12-18', dte: 45, spreads: [{ ...spread, expected_pnl: 0.9, max_loss: 9 }] });
+    stream.messages.next({ type: 'result', symbol: 'BBB', expiration: '2026-12-18', dte: 45, spreads: [{ ...spread, expected_pnl: 0.2, max_loss: 1 }] });
     fixture.detectChanges();
     expect(symbolOrder(fixture)).toEqual(['BBB', 'AAA', 'CCC']);
   });
 
-  it('should sort a symbol with no computable APR last', async () => {
+  it('should sort a symbol with no computable P/L ratio last', async () => {
     const stream = fakeStream();
     TestBed.overrideProvider(ApiService, { useValue: stream.service });
     const fixture = await setup({ AAA: { symbol: 'AAA' }, BBB: { symbol: 'BBB' } });
     submit(fixture);
-    stream.messages.next({ type: 'result', symbol: 'AAA', expiration: '2026-12-18', dte: 45, spreads: [{ ...spread, avg_days_held: 0 }] });
+    stream.messages.next({ type: 'result', symbol: 'AAA', expiration: '2026-12-18', dte: 45, spreads: [{ ...spread, max_loss: 0 }] });
     stream.messages.next({ type: 'result', symbol: 'BBB', expiration: '2026-12-18', dte: 45, spreads: [spread] });
     fixture.detectChanges();
     expect(symbolOrder(fixture)).toEqual(['BBB', 'AAA']);
   });
 
-  it('should dim spread rows with no positive Expected P&L inside the expiration table', async () => {
+  it('should dim every spread row inside the unprofitable table', async () => {
+    const stream = fakeStream();
+    TestBed.overrideProvider(ApiService, { useValue: stream.service });
+    const fixture = await setup({ BBB: { symbol: 'BBB' } });
+    submit(fixture);
+    stream.messages.next({ type: 'result', symbol: 'BBB', expiration: '2026-12-18', dte: 45, spreads: spreadsWithPnl([[93, -0.1], [90, 0]]) });
+    fixture.detectChanges();
+    click(fixture, (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('tr.symbol-row button.expander')!);
+
+    const rows = Array.from(subTable(fixture).tBodies[0].rows);
+    expect(shortStrikes(subTable(fixture))).toEqual(['90.00', '93.00']);
+    expect(rows.every((tr) => tr.classList.contains('dim'))).toBe(true);
+  });
+
+  it('should hide spread rows not projected to be profitable in the profitable table', async () => {
     const stream = fakeStream();
     TestBed.overrideProvider(ApiService, { useValue: stream.service });
     const fixture = await setup({ AAA: { symbol: 'AAA' } });
@@ -400,10 +690,40 @@ describe('Evaluate', () => {
     fixture.detectChanges();
     click(fixture, (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('button.expander')!);
 
-    const dimmed = Array.from(subTable(fixture).querySelectorAll('tbody tr'))
-      .filter((tr) => tr.classList.contains('dim'))
-      .map((tr) => tr.querySelector('td')?.textContent?.trim());
-    expect(dimmed).toEqual(['90.00', '93.00']);
+    expect(shortStrikes(subTable(fixture))).toEqual(['91.00']);
+    expect(mainTable(fixture).querySelector('td.status')?.textContent?.trim()).toBe('1 spreads');
+  });
+
+  it('should show and hide a spread row as live updates change its profitability', async () => {
+    const { fixture, stream } = await completedSample({ AAA: 0.2 });
+    expandRow(fixture, 'AAA');
+    click(fixture, liveButton(fixture));
+    stream.liveSockets[0].next({ type: 'live_started' });
+
+    stream.liveSockets[0].next({ ...sampleResult('AAA', 0.2), spreads: spreadsWithPnl([[91, 0.2], [93, -0.1]]) });
+    fixture.detectChanges();
+    expect(shortStrikes(subTable(fixture))).toEqual(['91.00']);
+
+    stream.liveSockets[0].next({ ...sampleResult('AAA', 0.2), spreads: spreadsWithPnl([[91, 0.2], [93, 0.3]]) });
+    fixture.detectChanges();
+    expect(shortStrikes(subTable(fixture))).toEqual(['93.00', '91.00']);
+
+    stream.liveSockets[0].next({ ...sampleResult('AAA', 0.2), spreads: spreadsWithPnl([[91, 0.2], [93, -0.1]]) });
+    fixture.detectChanges();
+    expect(shortStrikes(subTable(fixture))).toEqual(['91.00']);
+  });
+
+  it('should show a note when every spread is hidden from the profitable table', async () => {
+    const { fixture, stream } = await completedSample({ AAA: 0.2 });
+    expandRow(fixture, 'AAA');
+    click(fixture, liveButton(fixture));
+    stream.liveSockets[0].next({ type: 'live_started' });
+
+    stream.liveSockets[0].next({ ...sampleResult('AAA', 0.2), spreads: spreadsWithPnl([[91, -0.1]]) });
+    fixture.detectChanges();
+    const el = fixture.nativeElement as HTMLElement;
+    expect(el.querySelector('table.spreads')).toBeNull();
+    expect(el.querySelector('tr.detail p.note')?.textContent?.trim()).toBe('No profitable spreads');
   });
 
   it('should sort the spreads sub-table and share the sort across expanded symbols', async () => {
@@ -446,7 +766,7 @@ describe('Evaluate', () => {
     ]);
   });
 
-  it('should default the spreads sub-table to APR descending', async () => {
+  it('should default the spreads sub-table to P/L ratio descending', async () => {
     const stream = fakeStream();
     TestBed.overrideProvider(ApiService, { useValue: stream.service });
     const fixture = await setup({ AAA: { symbol: 'AAA' } });
@@ -466,10 +786,10 @@ describe('Evaluate', () => {
     click(fixture, (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('button.expander')!);
 
     expect(shortStrikes(subTable(fixture))).toEqual(['93.00', '90.00', '91.00']);
-    expect(ariaOf(header(subTable(fixture), 'APR'))).toBe('descending');
+    expect(ariaOf(header(subTable(fixture), 'P/L Ratio'))).toBe('descending');
   });
 
-  it('should cycle APR through ascending, off, and descending', async () => {
+  it('should cycle P/L Ratio through ascending, off, and descending', async () => {
     const stream = fakeStream();
     TestBed.overrideProvider(ApiService, { useValue: stream.service });
     const fixture = await setup({ AAA: { symbol: 'AAA' } });
@@ -488,17 +808,17 @@ describe('Evaluate', () => {
     fixture.detectChanges();
     click(fixture, (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('button.expander')!);
 
-    click(fixture, header(subTable(fixture), 'APR'));
+    click(fixture, header(subTable(fixture), 'P/L Ratio'));
     expect(shortStrikes(subTable(fixture))).toEqual(['91.00', '90.00', '93.00']);
-    expect(ariaOf(header(subTable(fixture), 'APR'))).toBe('ascending');
+    expect(ariaOf(header(subTable(fixture), 'P/L Ratio'))).toBe('ascending');
 
-    click(fixture, header(subTable(fixture), 'APR'));
+    click(fixture, header(subTable(fixture), 'P/L Ratio'));
     expect(shortStrikes(subTable(fixture))).toEqual(['91.00', '93.00', '90.00']);
-    expect(ariaOf(header(subTable(fixture), 'APR'))).toBe('none');
+    expect(ariaOf(header(subTable(fixture), 'P/L Ratio'))).toBe('none');
 
-    click(fixture, header(subTable(fixture), 'APR'));
+    click(fixture, header(subTable(fixture), 'P/L Ratio'));
     expect(shortStrikes(subTable(fixture))).toEqual(['93.00', '90.00', '91.00']);
-    expect(ariaOf(header(subTable(fixture), 'APR'))).toBe('descending');
+    expect(ariaOf(header(subTable(fixture), 'P/L Ratio'))).toBe('descending');
   });
 
   it('should replace the default spreads sort when another header is clicked', async () => {
@@ -522,7 +842,7 @@ describe('Evaluate', () => {
 
     click(fixture, header(subTable(fixture), 'Short Strike'));
     expect(shortStrikes(subTable(fixture))).toEqual(['93.00', '91.00', '90.00']);
-    expect(ariaOf(header(subTable(fixture), 'APR'))).toBe('none');
+    expect(ariaOf(header(subTable(fixture), 'P/L Ratio'))).toBe('none');
   });
 
   it('should expand and collapse every finished row from the header toggle', async () => {
@@ -595,28 +915,19 @@ describe('Evaluate', () => {
   it('should show HIGH above 999% and BROKE below -100%', async () => {
     const stream = fakeStream();
     TestBed.overrideProvider(ApiService, { useValue: stream.service });
-    const fixture = await setup({ AAA: { symbol: 'AAA' } });
+    const fixture = await setup({ AAA: { symbol: 'AAA' }, BBB: { symbol: 'BBB' } });
     submit(fixture);
-    stream.messages.next({
-      type: 'result',
-      symbol: 'AAA',
-      expiration: '2026-12-18',
-      dte: 45,
-      spreads: [
-        { ...spread, short_strike: 91, expected_pnl: -10 },
-        { ...spread, short_strike: 93, avg_days_held: 0.5 },
-      ],
-    });
+    stream.messages.next({ type: 'result', symbol: 'AAA', expiration: '2026-12-18', dte: 45, spreads: [{ ...spread, short_strike: 91, expected_pnl: -10 }] });
+    stream.messages.next({ type: 'result', symbol: 'BBB', expiration: '2026-12-18', dte: 45, spreads: [{ ...spread, short_strike: 93, avg_days_held: 0.5 }] });
     fixture.detectChanges();
-    click(fixture, (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('button.expander')!);
+    expandEverySymbol(fixture);
 
-    const rows = Array.from(subTable(fixture).tBodies[0].rows);
-    const byStrike = (strike: string) => rows.find((r) => r.cells[0].textContent?.trim() === strike)!;
-    expect(byStrike('91.00').cells[8].textContent?.trim()).toBe('BROKE');
-    expect(byStrike('91.00').cells[8].classList.contains('broke')).toBe(true);
-    expect(byStrike('91.00').cells[9].textContent?.trim()).toBe('-100.0%');
-    expect(byStrike('93.00').cells[8].textContent?.trim()).toBe('HIGH');
-    expect(byStrike('93.00').cells[8].classList.contains('high')).toBe(true);
+    const [profitable, unprofitable] = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll<HTMLTableElement>('table.spreads'));
+    expect(rowByStrike(unprofitable, '91.00').cells[8].textContent?.trim()).toBe('BROKE');
+    expect(rowByStrike(unprofitable, '91.00').cells[8].classList.contains('broke')).toBe(true);
+    expect(rowByStrike(unprofitable, '91.00').cells[9].textContent?.trim()).toBe('-100.0%');
+    expect(rowByStrike(profitable, '93.00').cells[8].textContent?.trim()).toBe('HIGH');
+    expect(rowByStrike(profitable, '93.00').cells[8].classList.contains('high')).toBe(true);
   });
 
   it('should sort the spreads sub-table by APR', async () => {
@@ -637,6 +948,10 @@ describe('Evaluate', () => {
     });
     fixture.detectChanges();
     click(fixture, (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('button.expander')!);
+
+    click(fixture, header(subTable(fixture), 'APR'));
+    expect(shortStrikes(subTable(fixture))).toEqual(['93.00', '90.00', '91.00']);
+    expect(ariaOf(header(subTable(fixture), 'APR'))).toBe('descending');
 
     click(fixture, header(subTable(fixture), 'APR'));
     expect(shortStrikes(subTable(fixture))).toEqual(['91.00', '90.00', '93.00']);
@@ -681,22 +996,16 @@ describe('Evaluate', () => {
   it('should highlight MVP cells whose credit is below the minimum', async () => {
     const stream = fakeStream();
     TestBed.overrideProvider(ApiService, { useValue: stream.service });
-    const fixture = await setup({ AAA: { symbol: 'AAA' } });
+    const fixture = await setup({ AAA: { symbol: 'AAA' }, BBB: { symbol: 'BBB' } });
     submit(fixture);
-    stream.messages.next({
-      type: 'result',
-      symbol: 'AAA',
-      expiration: '2026-12-18',
-      dte: 45,
-      spreads: [{ ...spread, short_strike: 91, expected_pnl: 0 }, spread],
-    });
+    stream.messages.next({ type: 'result', symbol: 'AAA', expiration: '2026-12-18', dte: 45, spreads: [{ ...spread, short_strike: 91, expected_pnl: 0 }] });
+    stream.messages.next({ type: 'result', symbol: 'BBB', expiration: '2026-12-18', dte: 45, spreads: [spread] });
     fixture.detectChanges();
-    click(fixture, (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('button.expander')!);
+    expandEverySymbol(fixture);
 
-    const rows = Array.from(subTable(fixture).tBodies[0].rows);
-    const byStrike = (strike: string) => rows.find((r) => r.cells[0].textContent?.trim() === strike)!;
-    expect(byStrike('91.00').cells[10].classList.contains('below')).toBe(true);
-    expect(byStrike('95.00').cells[10].classList.contains('below')).toBe(false);
+    const [profitable, unprofitable] = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll<HTMLTableElement>('table.spreads'));
+    expect(rowByStrike(unprofitable, '91.00').cells[10].classList.contains('below')).toBe(true);
+    expect(rowByStrike(profitable, '95.00').cells[10].classList.contains('below')).toBe(false);
   });
 
   it('should sort the spreads sub-table by MVP', async () => {
@@ -727,12 +1036,61 @@ describe('Evaluate', () => {
     expect(ariaOf(header(subTable(fixture), 'MVP'))).toBe('ascending');
   });
 
+  it('should show expected P&L as a percentage of max loss in the P/L Ratio column', async () => {
+    const stream = fakeStream();
+    TestBed.overrideProvider(ApiService, { useValue: stream.service });
+    const fixture = await setup({ AAA: { symbol: 'AAA' }, BBB: { symbol: 'BBB' } });
+    submit(fixture);
+    stream.messages.next({ type: 'result', symbol: 'AAA', expiration: '2026-12-18', dte: 45, spreads: [{ ...spread, short_strike: 91, expected_pnl: -10 }] });
+    stream.messages.next({ type: 'result', symbol: 'BBB', expiration: '2026-12-18', dte: 45, spreads: [{ ...spread, short_strike: 93, max_loss: 0 }, spread] });
+    fixture.detectChanges();
+    expandEverySymbol(fixture);
+
+    const [profitable, unprofitable] = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll<HTMLTableElement>('table.spreads'));
+    expect(rowByStrike(profitable, '95.00').cells[11].textContent?.trim()).toBe('4.7%');
+    expect(rowByStrike(unprofitable, '91.00').cells[11].textContent?.trim()).toBe('-117.6%');
+    expect(rowByStrike(profitable, '93.00').cells[11].textContent?.trim()).toBe('-');
+  });
+
+  it('should sort the spreads sub-table by P/L Ratio', async () => {
+    const stream = fakeStream();
+    TestBed.overrideProvider(ApiService, { useValue: stream.service });
+    const fixture = await setup({ AAA: { symbol: 'AAA' } });
+    submit(fixture);
+    stream.messages.next({
+      type: 'result',
+      symbol: 'AAA',
+      expiration: '2026-12-18',
+      dte: 45,
+      spreads: spreadsWithPnl([
+        [91, 0.2],
+        [93, 0.9],
+        [90, 0.5],
+      ]),
+    });
+    fixture.detectChanges();
+    click(fixture, (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('button.expander')!);
+
+    click(fixture, header(subTable(fixture), 'P/L Ratio'));
+    expect(shortStrikes(subTable(fixture))).toEqual(['91.00', '90.00', '93.00']);
+    expect(ariaOf(header(subTable(fixture), 'P/L Ratio'))).toBe('ascending');
+
+    click(fixture, header(subTable(fixture), 'P/L Ratio'));
+    expect(shortStrikes(subTable(fixture))).toEqual(['91.00', '93.00', '90.00']);
+    expect(ariaOf(header(subTable(fixture), 'P/L Ratio'))).toBe('none');
+
+    click(fixture, header(subTable(fixture), 'P/L Ratio'));
+    expect(shortStrikes(subTable(fixture))).toEqual(['93.00', '90.00', '91.00']);
+    expect(ariaOf(header(subTable(fixture), 'P/L Ratio'))).toBe('descending');
+  });
+
   it('should use the target APR from the time of the run', async () => {
     const stream = fakeStream();
     TestBed.overrideProvider(ApiService, { useValue: stream.service });
     const fixture = await setup({ AAA: { symbol: 'AAA' } });
     submit(fixture);
     stream.messages.next({ type: 'result', symbol: 'AAA', expiration: '2026-12-18', dte: 45, spreads: [spread] });
+    stream.messages.next({ type: 'complete' });
     fixture.detectChanges();
     click(fixture, (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('button.expander')!);
     const mvpCell = () => subTable(fixture).tBodies[0].rows[0].cells[10].textContent?.trim();
@@ -746,8 +1104,107 @@ describe('Evaluate', () => {
 
     submit(fixture);
     stream.messages.next({ type: 'result', symbol: 'AAA', expiration: '2026-12-18', dte: 45, spreads: [spread] });
+    stream.messages.next({ type: 'complete' });
     fixture.detectChanges();
     click(fixture, (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('button.expander')!);
     expect(mvpCell()).toBe('1.25');
   });
+
+  it('should move unprofitable symbols into their own table below the profitable one', async () => {
+    const { fixture } = await completedSample();
+    const tables = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll<HTMLTableElement>('table'));
+    expect(tables).toHaveLength(2);
+    expect(symbolsIn(tables[0])).toEqual(['AAA']);
+    expect(symbolsIn(tables[1])).toEqual(['BBB']);
+    expect(fixture.nativeElement.querySelector('.unprofitable-heading')?.textContent?.trim()).toBe('Unprofitable');
+    expect(tables[1].querySelector('tr.symbol-row')?.classList.contains('dim')).toBe(true);
+  });
+
+  it('should hide the unprofitable table when every sampled symbol is profitable', async () => {
+    const { fixture } = await completedSample({ AAA: 0.2, BBB: 0.3 });
+    expect(fixture.nativeElement.querySelectorAll('table')).toHaveLength(1);
+    expect(fixture.nativeElement.querySelector('.unprofitable-heading')).toBeNull();
+  });
+
+  it('should say no symbols are profitable when every row is unprofitable', async () => {
+    const { fixture } = await completedSample({ AAA: -0.2, BBB: -0.1 });
+    expect(mainTable(fixture).tBodies[0].textContent).toContain('No profitable symbols.');
+    expect(symbolsIn(mainTable(fixture))).toEqual([]);
+    expect(symbolsIn(fixture.nativeElement.querySelectorAll('table')[1])).toEqual(['BBB', 'AAA']);
+  });
+
+  it('should clear the unprofitable table when Sample runs again', async () => {
+    const { fixture, stream } = await completedSample();
+    submit(fixture);
+    expect(fixture.nativeElement.querySelector('.unprofitable-heading')).toBeNull();
+    expect(fixture.nativeElement.querySelectorAll('table')).toHaveLength(1);
+
+    stream.messages.next(sampleResult('BBB', 0.5));
+    fixture.detectChanges();
+    expect(symbolsIn(mainTable(fixture))).toEqual(['BBB', 'AAA']);
+    expect(fixture.nativeElement.querySelector('.unprofitable-heading')).toBeNull();
+  });
+
+  it('should leave the unprofitable table alone while Live streams', async () => {
+    const { fixture, stream } = await completedSample();
+    click(fixture, liveButton(fixture));
+    stream.liveSockets[0].next({ type: 'live_started' });
+    stream.liveSockets[0].next(sampleResult('AAA', 0.5));
+    fixture.detectChanges();
+    expect(symbolsIn(mainTable(fixture))).toEqual(['AAA']);
+    expect(symbolsIn(fixture.nativeElement.querySelectorAll('table')[1])).toEqual(['BBB']);
+  });
+
+  it('should expand and collapse only the table whose header toggle is clicked', async () => {
+    const { fixture } = await completedSample();
+    const [top, lower] = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll<HTMLTableElement>('table'));
+    const toggleOf = (table: HTMLTableElement) => table.tHead!.querySelector<HTMLButtonElement>('button.expander')!;
+
+    click(fixture, toggleOf(lower));
+    expect(lower.querySelectorAll('table.spreads')).toHaveLength(1);
+    expect(top.querySelectorAll('table.spreads')).toHaveLength(0);
+
+    click(fixture, toggleOf(top));
+    expect(top.querySelectorAll('table.spreads')).toHaveLength(1);
+    expect(lower.querySelectorAll('table.spreads')).toHaveLength(1);
+
+    click(fixture, toggleOf(lower));
+    expect(lower.querySelectorAll('table.spreads')).toHaveLength(0);
+    expect(top.querySelectorAll('table.spreads')).toHaveLength(1);
+  });
+
+  it('should sort the profitable and unprofitable tables independently', async () => {
+    const stream = fakeStream();
+    TestBed.overrideProvider(ApiService, { useValue: stream.service });
+    const fixture = await setup({
+      AAA: { symbol: 'AAA' },
+      BBB: { symbol: 'BBB' },
+      CCC: { symbol: 'CCC' },
+      DDD: { symbol: 'DDD' },
+    });
+    submit(fixture);
+    stream.messages.next(sampleResult('AAA', 0.2));
+    stream.messages.next(sampleResult('DDD', 0.3));
+    stream.messages.next(sampleResult('BBB', -0.1));
+    stream.messages.next(sampleResult('CCC', -0.3));
+    stream.messages.next({ type: 'complete' });
+    fixture.detectChanges();
+
+    const tables = () => Array.from((fixture.nativeElement as HTMLElement).querySelectorAll<HTMLTableElement>('table'));
+    expect(symbolsIn(tables()[0])).toEqual(['DDD', 'AAA']);
+    expect(symbolsIn(tables()[1])).toEqual(['BBB', 'CCC']);
+
+    click(fixture, header(tables()[0], 'Symbol'));
+    click(fixture, header(tables()[0], 'Symbol'));
+    expect(symbolsIn(tables()[0])).toEqual(['AAA', 'DDD']);
+    expect(symbolsIn(tables()[1])).toEqual(['BBB', 'CCC']);
+
+    click(fixture, header(tables()[1], 'Symbol'));
+    expect(symbolsIn(tables()[0])).toEqual(['AAA', 'DDD']);
+    expect(symbolsIn(tables()[1])).toEqual(['CCC', 'BBB']);
+  });
 });
+
+function symbolsIn(table: HTMLElement): string[] {
+  return Array.from(table.querySelectorAll('td.symbol'), (td) => (td as HTMLElement).textContent?.trim() ?? '');
+}

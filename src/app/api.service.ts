@@ -6,6 +6,7 @@ import {
   catchError,
   defer,
   endWith,
+  finalize,
   forkJoin,
   map,
   of,
@@ -165,11 +166,42 @@ interface EvaluateBatchRequest {
   paths: number;
 }
 
+export interface Leg {
+  strike: number;
+  streamer_symbol: string;
+}
+
 export type EvaluateMessage =
   | { type: 'status'; symbol: string; status: 'loading' | 'simulating' }
-  | { type: 'result'; symbol: string; expiration: string; dte: number; spreads: Spread[] }
+  | { type: 'result'; symbol: string; expiration: string; dte: number; spreads: Spread[]; realized_vol: number; legs: Leg[] }
   | { type: 'error'; symbol?: string; detail: string }
   | { type: 'complete' };
+
+export interface LiveSymbol {
+  symbol: string;
+  expiration: string;
+  dte: number;
+  realized_vol: number;
+  legs: Leg[];
+}
+
+export interface LiveRequest {
+  symbols: LiveSymbol[];
+  width: number;
+  close_dte: number;
+  risk_free_rate: number;
+  drift: number;
+  profit_target: number;
+  stop_loss: number | null;
+  paths: number;
+}
+
+export type LiveMessage =
+  | { type: 'live_started' }
+  | { type: 'subscriptions'; active: number; sessions: unknown[] }
+  | { type: 'result'; symbol: string; expiration: string; dte: number; spreads: Spread[]; realized_vol: number; legs: Leg[]; live: true }
+  | { type: 'error'; symbol?: string; detail: string }
+  | { type: 'stopped' };
 
 function mergeStocks(
   symbols: SymbolItem[],
@@ -296,6 +328,24 @@ export class ApiService {
       return socket$.pipe(
         map((msg) => msg as EvaluateMessage),
         takeWhile((msg) => msg.type !== 'complete', true),
+      );
+    });
+  }
+
+  /**
+   * Opens the live socket, sends the request once open, and forwards `stop` when `stop$` emits.
+   * Completes when the socket closes.
+   */
+  liveStream(request: LiveRequest, stop$: Observable<void>): Observable<LiveMessage> {
+    return defer(() => {
+      const socket$ = webSocket<unknown>({
+        url: this.wsUrl('/api/ws/evaluate/live'),
+        openObserver: { next: () => socket$.next(request) },
+      });
+      const stopSub = stop$.subscribe(() => socket$.next({ type: 'stop' }));
+      return socket$.pipe(
+        map((msg) => msg as LiveMessage),
+        finalize(() => stopSub.unsubscribe()),
       );
     });
   }
